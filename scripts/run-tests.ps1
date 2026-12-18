@@ -2,21 +2,32 @@ $ErrorActionPreference = 'Stop'
 
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $TestBuildDir = Join-Path $RepoRoot 'build\tests'
-$QtPrefix = 'E:\tools\Qt\6.9.3\msvc2022_64'
-$MsvcSetup = 'E:\tools\msvc\setup_x64.bat'
+$QtPrefix = if ($env:AURAPIN_QT_PREFIX) { $env:AURAPIN_QT_PREFIX } elseif ($env:QT_PREFIX) { $env:QT_PREFIX } else { 'E:\tools\Qt\6.9.3\msvc2022_64' }
+$MsvcSetup = if ($env:AURAPIN_MSVC_SETUP) { $env:AURAPIN_MSVC_SETUP } else { 'E:\tools\msvc\setup_x64.bat' }
 
-$envLines = cmd /c "`"$MsvcSetup`" >nul && set"
-foreach ($line in $envLines) {
-    $idx = $line.IndexOf('=')
-    if ($idx -gt 0) {
-        [System.Environment]::SetEnvironmentVariable(
-            $line.Substring(0, $idx),
-            $line.Substring($idx + 1),
-            'Process'
-        )
+if (Test-Path $MsvcSetup) {
+    $envLines = cmd /c "`"$MsvcSetup`" >nul && set"
+    foreach ($line in $envLines) {
+        $idx = $line.IndexOf('=')
+        if ($idx -gt 0) {
+            [System.Environment]::SetEnvironmentVariable(
+                $line.Substring(0, $idx),
+                $line.Substring($idx + 1),
+                'Process'
+            )
+        }
     }
+} elseif (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
+    throw "MSVC compiler not found. Set AURAPIN_MSVC_SETUP or launch from a Visual Studio Developer shell."
 }
-$env:PATH = "$QtPrefix\bin;E:\tools\cmake\bin;$env:PATH"
+
+$extraPaths = @("$QtPrefix\bin", $env:AURAPIN_CMAKE_BIN, 'E:\tools\cmake\bin') | Where-Object { $_ -and (Test-Path $_) }
+if ($extraPaths.Count -gt 0) {
+    $env:PATH = (($extraPaths -join ';') + ';' + $env:PATH)
+}
+if (-not $env:AURAPIN_OCR_DIR -and (Test-Path 'E:\tools\RapidOCR-json\RapidOCR-json.exe')) {
+    $env:AURAPIN_OCR_DIR = 'E:\tools\RapidOCR-json'
+}
 
 New-Item -ItemType Directory -Force -Path $TestBuildDir | Out-Null
 

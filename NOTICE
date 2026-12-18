@@ -1,0 +1,27 @@
+AuraPin（极光贴图）
+Copyright (C) 2026 AuraPin Contributors
+
+This product is an independent, community-modified derivative work based on
+Flameshot (https://github.com/flameshot-org/flameshot):
+  Copyright (C) 2017-2026 Alejandro Sirgo Rica & Flameshot Contributors
+  Licensed under the GNU General Public License v3.0 or later (GPL-3.0-or-later)
+
+AuraPin is NOT an official release of Flameshot and is not affiliated with or
+endorsed by the upstream Flameshot project. All custom branding, icons, Liquid
+Glass UI modules, Smart Region Detection, multi-type Pins, local RapidOCR
+integration, Long Capture, local FFmpeg Recording, Beautify Export, and
+low-memory daemon optimizations were modified or added in 2026.
+
+License Notice:
+  This program is free software: you can redistribute it and/or modify it under
+  the terms of the GNU General Public License as published by the Free Software
+  Foundation, either version 3 of the License, or (at your option) any later
+  version. See the accompanying `LICENSE` file for the full GPLv3 text.
+
+Third-Party Components:
+  Binary distributions (including the Windows installer and portable bundle)
+  include third-party libraries and runtime tools under compatible open-source
+  licenses (Qt 6 under LGPL-3.0/GPL-3.0, KDSingleApplication under MIT,
+  Qt-Color-Widgets under LGPL-3.0-or-later, RapidOCR-json / PP-OCRv4 under
+  Apache-2.0, FFmpeg GPLv3 build, and NSIS under zlib/libpng). See
+  `THIRD_PARTY_LICENSES.md` for full attributions and upstream source links.

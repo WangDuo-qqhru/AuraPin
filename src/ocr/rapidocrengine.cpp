@@ -43,9 +43,11 @@ QString RapidOcrEngine::engineDirectory() const
     if (QFileInfo::exists(bundledDir + QStringLiteral("/RapidOCR-json.exe"))) {
         return bundledDir;
     }
-    const QString devDir = QStringLiteral("E:/tools/RapidOCR-json");
-    if (QFileInfo::exists(devDir + QStringLiteral("/RapidOCR-json.exe"))) {
-        return devDir;
+    const QString envDir = qEnvironmentVariable("AURAPIN_OCR_DIR").trimmed();
+    if (!envDir.isEmpty() &&
+        QFileInfo::exists(QDir(envDir).filePath(
+          QStringLiteral("RapidOCR-json.exe")))) {
+        return envDir;
     }
     return bundledDir;
 }

@@ -159,11 +159,11 @@ endif()
 add_subdirectory(src)
 
 # CPack
-set(CPACK_PACKAGE_VENDOR "flameshot-org")
-set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Powerful yet simple to use screenshot software.")
+set(CPACK_PACKAGE_VENDOR "AuraPin Contributors")
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Lightweight offline Windows screenshot, pin, OCR, scrolling capture and recording workbench (derived from Flameshot).")
 set(CPACK_PACKAGE_VERSION ${PROJECT_VERSION})
-set(CPACK_PACKAGE_HOMEPAGE_URL "https://flameshot.org")
-set(CPACK_PACKAGE_CONTACT "flameshot-org developers <info@flameshot.org>")
+set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/flameshot-org/flameshot")
+set(CPACK_PACKAGE_CONTACT "AuraPin Contributors")
 set(CPACK_PACKAGE_ICON "${CMAKE_SOURCE_DIR}/data/img/app/org.flameshot.Flameshot.svg") # TODO: Can any generator make
 # use of this?
 set(CPACK_PACKAGE_DESCRIPTION_FILE "${CMAKE_SOURCE_DIR}/README.md") # TODO: Where is this used? Do we need a better

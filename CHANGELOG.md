@@ -3,6 +3,13 @@
 本项目遵循 [语义化版本 (SemVer)](https://semver.org/lang/zh-CN/) 与 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 规范。
 **版本保留策略**：每次功能更新均递增版本号，并在 `release/` 目录与 Git Tag 中完整保留历代历史版本安装包。
 
+## [2.0.1] - 2026-12-18
+
+### 开源合规与工程可移植性 (Open Source & Portability)
+- **补齐开源合规声明文件 (`NOTICE` / `THIRD_PARTY_LICENSES.md`)**：明确声明 AuraPin 基于 Flameshot (`GPL-3.0-or-later`) 于 2026 年衍生改造且非上游官方发行版，逐项列出 Qt 6 (`LGPL-3.0`)、KDSingleApplication (`MIT`)、Qt-Color-Widgets (`LGPL-3.0-or-later`)、RapidOCR-json / PP-OCRv4 (`Apache-2.0`)、FFmpeg 9.1 (`GPL-3.0-or-later`) 与 NSIS (`zlib/libpng`) 的协议及上游源码链接，并随构建部署自动随安装程序一并分发。
+- **去除本机硬编码路径**：`RapidOcrEngine`、`ScreenRecorder`、`TestScreenRecorder`、图标与位图资产工具以及全部 PowerShell 构建/测试/发版脚本改用环境变量（`AURAPIN_QT_PREFIX`、`AURAPIN_MSVC_SETUP`、`AURAPIN_OCR_DIR`、`AURAPIN_FFMPEG_DIR`、`AURAPIN_MAKENSIS`）与相对路径探测，方便任意环境克隆复现。
+- **更新打包元数据**：更新 `CMakeLists.txt` CPack 厂商与说明字段为 AuraPin 自身信息。
+
 ## [2.0.0] - 2026-12-18
 
 ### 架构升级与性能优化 (Performance & Architecture)

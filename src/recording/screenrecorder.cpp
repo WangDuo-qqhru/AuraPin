@@ -154,9 +154,21 @@ QString ScreenRecorder::resolveFfmpegPath()
         }
     }
 
-    const QString portableTool = QStringLiteral("E:/tools/ffmpeg/bin/ffmpeg.exe");
-    if (QFileInfo::exists(portableTool)) {
-        return portableTool;
+    const QString envExe = qEnvironmentVariable("AURAPIN_FFMPEG_EXE").trimmed();
+    if (!envExe.isEmpty() && QFileInfo::exists(envExe)) {
+        return envExe;
+    }
+
+    const QString envDir = qEnvironmentVariable("AURAPIN_FFMPEG_DIR").trimmed();
+    if (!envDir.isEmpty()) {
+        const QString inBin = QDir(envDir).filePath(QStringLiteral("bin/ffmpeg.exe"));
+        if (QFileInfo::exists(inBin)) {
+            return inBin;
+        }
+        const QString inRoot = QDir(envDir).filePath(QStringLiteral("ffmpeg.exe"));
+        if (QFileInfo::exists(inRoot)) {
+            return inRoot;
+        }
     }
 
     const QString inPath =

@@ -240,7 +240,8 @@ void drawHeaderBitmap(const QString& svgPath, const QString& outPath)
 int main(int argc, char* argv[])
 {
     QGuiApplication app(argc, argv);
-    const QString repoRoot = QStringLiteral("E:/code/flameshot-custom");
+    const QString repoRoot =
+      (argc > 1) ? QString::fromLocal8Bit(argv[1]) : QDir::currentPath();
     const QString svgPath = repoRoot + QStringLiteral("/data/img/app/flameshot.svg");
     const QString assetDir = repoRoot + QStringLiteral("/packaging/windows/assets");
 

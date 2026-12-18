@@ -2,6 +2,7 @@
 
 #include "recording/screenrecorder.h"
 
+#include <QDir>
 #include <QtTest>
 
 class TestScreenRecorder : public QObject
@@ -25,7 +26,7 @@ private slots:
         opt.fps = 30;
         opt.drawMouse = true;
 
-        const QString out = QStringLiteral("E:/Videos/test_out.mp4");
+        const QString out = QDir::tempPath() + QStringLiteral("/test_out.mp4");
         const QStringList args = ScreenRecorder::buildCaptureArgs(opt, out);
 
         QVERIFY(args.contains(QStringLiteral("gdigrab")));
@@ -42,8 +43,8 @@ private slots:
 
     void testBuildGifConvertArgs()
     {
-        const QString inMp4 = QStringLiteral("E:/Videos/cap.gif.tmp.mp4");
-        const QString outGif = QStringLiteral("E:/Videos/cap.gif");
+        const QString inMp4 = QDir::tempPath() + QStringLiteral("/cap.gif.tmp.mp4");
+        const QString outGif = QDir::tempPath() + QStringLiteral("/cap.gif");
         const QStringList args =
           ScreenRecorder::buildGifConvertArgs(inMp4, outGif, 15);
 

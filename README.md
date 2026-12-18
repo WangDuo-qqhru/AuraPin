@@ -124,13 +124,16 @@
 ## 项目目录结构
 
 ```text
-E:\code\flameshot-custom\
+AuraPin/
+├── LICENSE                     # GNU General Public License v3.0 协议正文
+├── NOTICE                      # 衍生项目版权声明与独立品牌声明
+├── THIRD_PARTY_LICENSES.md     # 第三方开源组件、版本、协议及上游源码清单
 ├── VERSION                     # 单一版本号源 (X.Y.Z)，驱动 CMake 与安装包
 ├── CHANGELOG.md                # 语义化版本变更记录
 ├── packaging/windows/          # NSIS 高 DPI 安装脚本与极光液态玻璃界面素材
 ├── scripts/
 │   ├── run-tests.ps1           # 独立编译并运行全部 Qt Test 单元测试
-│   ├── build-release.ps1       # 离线部署 Release 产物至 dist/ (含 OCR & FFmpeg)
+│   ├── build-release.ps1       # 离线部署 Release 产物至 dist/ (含 OCR、FFmpeg 与协议文件)
 │   ├── build-installer.ps1     # 构建单文件安装程序 AuraPin-Setup-<ver>.exe
 │   ├── release.ps1             # 一键发版校验（版本号、单测、打包、SHA256、Git Tag）
 │   └── render-*.cpp            # 矢量图标与安装器位图资产生成工具
@@ -152,12 +155,13 @@ E:\code\flameshot-custom\
 ## 版本管理与历史版本保留策略
 
 - **单调递增，每改必升**：本项目通过根目录 `VERSION` 文件作为唯一版本号源（驱动 CMake、`AuraPin.exe` 文件属性、`AuraPin-cli --version` 与 NSIS 安装包命名）；**每次更新功能均严格升级版本号（遵循 SemVer `MAJOR.MINOR.PATCH`），禁止覆盖既有版本。**
-- **历史版本完整保留**：每次执行打包或发版脚本，旧版本单文件安装程序均完整保留在 `release/` 目录中（例如 `AuraPin-Setup-1.0.0.exe`、`AuraPin-Setup-1.1.0.exe`、`AuraPin-Setup-1.2.0.exe` 共存），`release/SHA256SUMS.txt` 自动汇总所有留存版本的 SHA256 校验值；Git 仓库中每个正式版本均保留对应的 Annotated Tag（如 `v1.2.0`）。
+- **历史版本完整保留**：每次执行打包或发版脚本，旧版本单文件安装程序均完整保留在 `release/` 目录中（例如 `AuraPin-Setup-1.0.0.exe` ~ `AuraPin-Setup-2.0.1.exe` 共存），`release/SHA256SUMS.txt` 自动汇总所有留存版本的 SHA256 校验值；Git 仓库中每个正式版本均保留对应的 Annotated Tag。
 
 ### 已归档版本一览
 
 | 版本 | 发布日期 | 核心变更摘要 | 安装包产物 |
 | --- | --- | --- | --- |
+| **v2.0.1** | 2026-12-18 | **开源合规与可移植性升级**：补齐 `NOTICE` 与 `THIRD_PARTY_LICENSES.md` 并随包安装分发；全面替换为环境变量构建与探测（零个人硬编码路径）；更新 CPack 元数据 | `release/AuraPin-Setup-2.0.1.exe` |
 | **v2.0.0** | 2026-12-18 | **后台低内存与低系统调用架构重构**：`MemoryTrimmer` 按需工作集治理、`RapidOCR` 60s 空闲自动休眠、`ConfigHandler` 全链路内存缓存、`GlassToast` 延迟释放句柄、共享 RGB32 与长截图 GDI DIB 复用、设置页实时内存与一键释放 | `release/AuraPin-Setup-2.0.0.exe` |
 | **v1.2.0** | 2026-12-18 | 新增 4 步首次启动液态玻璃引导界面 (`WelcomeGuideDialog`)；迁入 Windows PrtSc 占用解除与 `ms-screenclip` 注册；统一截图快捷键匹配修复 `Shift+2..8` 与悬停 `Ctrl+Q`；完善 README 全功能清单 | `release/AuraPin-Setup-1.2.0.exe` |
 | **v1.1.0** | 2026-12-18 | 新增液态玻璃 `GlassToast`、贴图缩放百分比胶囊与双击关闭、`3s/5s/10s` 延迟截图倒计时、截图美化导出 (`B`)、版本管理与全项目审查优化 | `release/AuraPin-Setup-1.1.0.exe` |
@@ -169,30 +173,38 @@ E:\code\flameshot-custom\
 
 ## 构建、测试与版本管理
 
-### 环境依赖（均置于独立工具盘，零系统全局污染）
-- **编译器**：MSVC 2022 (`E:\tools\msvc\setup_x64.bat`) + Windows 11 SDK
-- **框架与构建**：Qt 6.9.3 (`E:\tools\Qt\6.9.3\msvc2022_64`)、CMake、Ninja
-- **内置运行组件**：`RapidOCR-json`（`E:\tools\RapidOCR-json`）、便携版 FFmpeg（`E:\tools\ffmpeg`）、NSIS 3.11（`E:\tools\nsis`）
+### 构建依赖与可选环境变量
 
-### 常用命令（PowerShell）
+脚本默认优先从以下环境变量读取路径（若在 Visual Studio Developer PowerShell / PATH 中已就绪也可直接运行）：
+
+| 环境变量 | 说明 | 示例值 |
+| --- | --- | --- |
+| `AURAPIN_MSVC_SETUP` | MSVC x64 环境初始化脚本路径（若已在 VS 开发命令行中可省略） | `C:\BuildTools\VC\Auxiliary\Build\vcvars64.bat` |
+| `AURAPIN_QT_PREFIX` | Qt 6 (MSVC 2022 64-bit) 安装前缀目录 | `C:\Qt\6.9.3\msvc2022_64` |
+| `AURAPIN_OCR_DIR` | 可选：包含 `RapidOCR-json.exe` 与 `models/` 的目录 | `.\vendor\RapidOCR-json` |
+| `AURAPIN_FFMPEG_DIR` | 可选：便携版 FFmpeg GPLv3 根目录（含 `bin\ffmpeg.exe` 与 `LICENSE`） | `.\vendor\ffmpeg` |
+| `AURAPIN_MAKENSIS` | 可选：`makensis.exe` 路径（已在 `PATH` 中可省略） | `makensis.exe` |
+
+### 常用命令（仓库根目录 PowerShell）
 
 ```powershell
 # 1. 运行全部 10 组单元测试
-powershell -ExecutionPolicy Bypass -File E:\code\flameshot-custom\scripts\run-tests.ps1
+powershell -ExecutionPolicy Bypass -File .\scripts\run-tests.ps1
 
 # 2. 编译 Release 并打包绿色目录 dist/ 与单文件安装程序 release/AuraPin-Setup-<ver>.exe
-powershell -ExecutionPolicy Bypass -File E:\code\flameshot-custom\scripts\build-installer.ps1 -Reconfigure
+powershell -ExecutionPolicy Bypass -File .\scripts\build-installer.ps1 -Reconfigure
 
-# 3. 功能更新时升级版本号并保留旧版本（自动更新 VERSION、跑单测、重打包、汇总 SHA256SUMS.txt，可选提交与打 Tag）
-powershell -ExecutionPolicy Bypass -File E:\code\flameshot-custom\scripts\release.ps1 -Version 2.0.0 -Commit -Tag
+# 3. 升级版本号并发版（自动更新 VERSION、跑单测、重打包、汇总 SHA256SUMS.txt，可选提交与打 Tag）
+powershell -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Version 2.0.1 -Commit -Tag
 
 # 4. 调试或重看首次启动引导向导
-E:\code\flameshot-custom\dist\AuraPin.exe --welcome
+.\dist\AuraPin.exe --welcome
 ```
 
 ---
 
-## 开源许可与致谢
+## 开源许可、衍生声明与致谢
 
-- 本项目遵循 **GNU General Public License v3.0 (GPLv3)** 开源协议，详见 [LICENSE](LICENSE)。
-- 鸣谢上游与生态项目：[Flameshot](https://github.com/flameshot-org/flameshot)、[RapidOCR-json](https://github.com/hiroi-sora/RapidOCR-json)、[FFmpeg](https://ffmpeg.org/) 与 [NSIS](https://nsis.sourceforge.io/)。
+- **开源协议**：本项目遵循 **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)** 开源，完整条款见 [LICENSE](LICENSE)。
+- **衍生与商标声明**：AuraPin（极光贴图）是基于开源项目 [Flameshot](https://github.com/flameshot-org/flameshot)（Copyright © 2017-2026 Alejandro Sirgo Rica & Contributors）于 2026 年进行深度功能定制与界面重绘的**独立衍生版本**，并非 Flameshot 官方发行版；详见 [NOTICE](NOTICE)。
+- **第三方开源组件**：Windows 安装包中动态链接或随附分发了 Qt 6 (`LGPL-3.0`)、KDSingleApplication (`MIT`)、Qt-Color-Widgets (`LGPL-3.0-or-later`)、RapidOCR-json / PP-OCRv4 (`Apache-2.0`)、FFmpeg (`GPL-3.0-or-later`) 与 NSIS (`zlib/libpng`)，各组件版权与上游源码地址详见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。

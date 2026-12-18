@@ -1,6 +1,7 @@
 #include <QBuffer>
 #include <QByteArray>
 #include <QDataStream>
+#include <QDir>
 #include <QFile>
 #include <QGuiApplication>
 #include <QImage>
@@ -73,7 +74,9 @@ static bool writePngIco(const QString& svgPath, const QString& icoPath)
 int main(int argc, char* argv[])
 {
     QGuiApplication app(argc, argv);
-    const QString appDir = QStringLiteral("E:/code/flameshot-custom/data/img/app");
+    const QString repoRoot =
+      (argc > 1) ? QString::fromLocal8Bit(argv[1]) : QDir::currentPath();
+    const QString appDir = repoRoot + QStringLiteral("/data/img/app");
     const QString mainSvg = appDir + QStringLiteral("/flameshot.svg");
     const QString monoSvg = appDir + QStringLiteral("/flameshot.monochrome.svg");
 
