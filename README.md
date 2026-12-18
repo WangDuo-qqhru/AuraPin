@@ -1,7 +1,7 @@
 <div align="center">
   <img src="data/img/app/flameshot.svg" width="96" height="96" alt="AuraPin 极光贴图" />
   <h1>AuraPin（极光贴图）</h1>
-  <p><strong>轻量、高颜值的 Windows 本地离线截图、多类型贴图、OCR 识别与录屏工作台</strong></p>
+  <p><strong>轻量、高颜值的 Windows 本地离线智能截图、多类型贴图、OCR 识别、长截图与录屏工作台</strong></p>
   <p>
     基于开源 <a href="https://github.com/flameshot-org/flameshot">Flameshot</a> 深度定制 · Windows 10 / 11 (x64) · Qt 6.9 · 100% 本地离线零广告 · GPLv3
   </p>
@@ -9,37 +9,114 @@
 
 ---
 
-## 核心特性
+## 核心亮点
 
-- **整体液态玻璃与多主题外观**：依托 Windows 11 原生 DWM Acrylic 模糊混色与曲面高光绘制，内置 **深邃液态玻璃（默认）**、**通透液态玻璃**、**霓虹赛博**、**量子深空** 4 套主题，并配备底部轻量 `GlassToast` 提示。
-- **智能悬停吸附与任意位置自适应**：自动识别桌面窗口、弹出层与子控件（Win32 + UIAutomation + `Alt` 视觉射线边缘识别）；支持 `Tab` / 滚轮切换层级与 `F` 键任意位置自适应内容边框；悬停高亮状态下可直接单击锁定、双击复制或按下 `Enter` / `Ctrl+C` / `Ctrl+S` 按吸附框截取。
-- **像素级放大镜与精细取色**：实时跟随的高清像素网格放大镜，支持 `Shift` 切换 `HEX / RGB / HSV / HSL`、单键复制色值、切换全局/相对选区坐标以及 `W/A/S/D` 1px 步进微调。
-- **剪贴板多类型悬浮贴图 (`Ctrl+2` / `Ctrl+T`)**：支持截图贴在桌面最前，并智能识别剪贴板中的 **图像 / 色卡 / 文件卡片（可拖出）/ 文本便签**；支持滚轮缩放（附带缩放百分比胶囊）、透明调节、旋转、鼠标穿透以及双击快速关闭。
-- **本地离线 RapidOCR 文字识别 (`Shift+C`)**：集成 PP-OCRv4 ONNX 模型与多语言支持，提供双栏对照编辑窗（支持框图联动高亮与三种排版模式）及「静默识别直接复制」模式。
-- **滚动长截图 (`L`) 与局部录屏 / GIF (`G`)**：
-  - 长截图支持自动向下发送滚轮或手动滚动，内置粘性顶栏/底栏剔除、去重与实时拼接预览条；
-  - 区域录屏集成便携版 FFmpeg，支持 `H.264 MP4`（15/30/60 FPS）与两遍调色板高清 `GIF`（10/15/20 FPS），高亮框体自动通过 `WDA_EXCLUDEFROMCAPTURE` 免疫被录进画面。
-- **截图美化导出 (`B`)**：支持 6 套极光/赛博/透明背景预设、圆角裁剪、立体阴影扩散、内边距调整与可选极简窗口装饰顶栏，一键复制、贴图或保存 PNG。
-- **延迟截图 (`3s / 5s / 10s`)**：托盘右键菜单触发，右下角弹出环形进度倒计时浮窗，适合截取右键菜单或悬浮提示。
-- **全量快捷键自定义**：支持自定义全局系统热键以及 50+ 截图核心动作、标注工具、辅助视觉、贴图与长截图窗口快捷键，按作用域自动防冲突检测并支持搜索与一键重置。
+- **首次启动液态玻璃新手引导**：安装完成或首次手动运行立即弹出 4 步交互式引导（支持试截一次、4 主题实时换肤、系统热键一键配置与托盘常驻指引），拒绝“装完不知去哪了”；安装器配置的 `--autostart` 开机自启默认安静常驻托盘。
+- **整体液态玻璃 UI 与 4 套主题**：基于 Windows 11 原生 DWM Acrylic (`DWMSBT_TRANSIENTWINDOW`) 与高折射镜面高光绘制，内置 **深邃液态玻璃（默认）**、**通透液态玻璃**、**霓虹赛博 HUD**、**量子深空 HUD**，配备底部淡入淡出 `GlassToast` 轻反馈。
+- **智能悬停吸附 + 任意位置自适应**：Win32 窗口树 + UIAutomation 控件树 + `Alt` 视觉边缘射线识别；支持 `Tab` / 滚轮切父子层级、`F` 键任意位置内容自适应贴边；悬停态支持单击锁定、双击直接复制，或按 `Enter` / `Ctrl+C` / `Ctrl+S` / 任意标注键直接按吸附框截取。
+- **像素级放大镜 & 精密选区操控**：实时高清网格放大镜（`Shift` 切换 `HEX/RGB/HSV/HSL`、`C` 复制颜色、`P` 切全局/相对坐标、`W/A/S/D` 1px 移动或缩放），搭配选区 `1px` 四向移动、单边/对称 `2px` 缩放、`Ctrl+A` 全屏选区与独立侧边工具面板。
+- **多类型桌面悬浮贴图 (`Ctrl+2` / `Ctrl+T`)**：自动识别剪贴板 **图像 / 颜色卡片（色值互转）/ 文件卡片（支持拖出）/ 文本便签** 并置顶显示，支持滚轮缩放实时百分比胶囊、透明度调节、90° 旋转、鼠标穿透与一键恢复、双击快速关闭。
+- **全套本地离线工具引擎**：内嵌 **RapidOCR-json (PP-OCRv4 ONNX)**（`Shift+C`，双栏对照或静默直接复制）、**滚动长截图**（`L`，自动滚轮与粘性栏去重）、**局部录屏 MP4 / GIF**（`G`，内嵌便携 FFmpeg 9.1，`WDA_EXCLUDEFROMCAPTURE` 免疫自绘框拍入）、**截图美化导出**（`B`，极光渐变/圆角/立体阴影）与 **延迟截图**（`3s / 5s / 10s` 环形倒计时浮窗）。
+- **全量快捷键自定义 & Windows 系统集成**：支持自定义全局系统热键与 50+ 软件内快捷键（分作用域自动防冲突、搜索与一键重置），支持直接在设置页解除 Windows 对 `PrintScreen` 键的强占，并可选注册为系统 `ms-screenclip` 默认截图应用。
 
 ---
 
-## 默认快捷键速查
+## 完整功能清单
 
-> 所有热键与软件内快捷键均可在「偏好设置 -> 快捷键与系统」中自由修改或清空禁用。
+### 1. 截图捕获与选区控制
+- **多种触发方式**：全局热键（`Ctrl+1` / `PrtSc`）、系统托盘左键单击、多显示器分屏截取、延迟截图（`3s / 5s / 10s` 环形进度倒计时浮窗，可按 `Esc` 取消）、CLI 命令行触发。
+- **智能悬停吸附与层级切换**：悬停实时识别窗口、弹出菜单、工具栏与页面元素；`Tab` / 鼠标滚轮切换祖先与子控件层级；按住 `Alt` 强制使用视觉边缘射线算法；按 `F` 对已锁选区做任意位置自适应收缩/外扩。
+- **精细选区微调**：支持 8 手柄拖拽、拖动选区位置 (`Ctrl+M`)、`Ctrl+A` 全屏选区、键盘 1px 四向移动与单边缩放、`2px` 水平/垂直对称缩放、按住 `Ctrl` 保持纵横比拉伸、按住 `Shift` 中心对称拉框，以及自定义透明度暗化遮罩。
+- **光标与重选**：支持 `` ` `` 键开关是否把鼠标指针录进截图；按下 `Ctrl+Backspace` 退回悬停重新探测；截图支持固定保存路径与中文时间占位符自动命名。
 
-| 作用域 | 默认按键 | 功能说明 |
+### 2. 矢量标注绘制与对象编辑
+- **绘制工具**：矩形选框/轮廓、实心矩形填充、椭圆/圆环、自由画笔、直线、箭头（支持反向箭头与样式切换）、荧光高亮笔、文字标注（`Ctrl+Enter` 提交）、数字自动递增步骤序号圈、马赛克/像素化隐私打码、区域反色。
+- **样式与属性调节**：工具条同步弹出二级液态玻璃属性栏，支持切换实心/空心、预设色板、**右键实时呼出颜色选择器（或快捷键调出取色吸管）**、键盘数字键或 **鼠标滚轮实时增减画笔/字体尺寸**、最大 999 步 Undo (`Ctrl+Z`) / Redo (`Ctrl+Y`)。
+- **对象级图层操作**：选中已绘制标注后支持拖动整体位移、单独修改颜色或粗细、在左侧辅助面板（`Space` 切换显示）调整前后层级、按 `Del` 删除单个选中标注，或按 `Ctrl+Shift+Z` 一键清空全部标注。
+
+### 3. 辅助视觉与取色放大镜
+- 实时显示当前光标位置 `15×15` 放大像素网格与中心十字准星、支持 `W/A/S/D` 像素级移动光标（或锁定后 `Shift+WASD` 调整边框）。
+- 短按 `Shift` 切换 `HEX / RGB / HSV / HSL` 格式，`C` 一键复制色值到剪贴板并弹出 `GlassToast` 提示，`P` 切换屏幕全局坐标 / 选区相对坐标。
+
+### 4. 贴图、OCR、长截图、录屏与美化导出
+- **剪贴板悬浮贴图**：图像贴图支持滚轮缩放（附带实时居中百分比胶囊）、透明度、90° 旋转、OCR 取字、美化导出、鼠标穿透、可选双击快速关闭；颜色/文件/文本各自拥有专属交互卡片，托盘支持一键「取消所有贴图鼠标穿透」与「关闭所有贴图」。
+- **本地离线 RapidOCR (`Shift+C`)**：双栏对照窗支持译文与原图检测框联动高亮，提供「保留换行」「智能合并段落」「去除多余空格」三种排版模式；托盘与设置页均支持切换「静默识别直接复制」。
+- **滚动长截图 (`L`)**：点击穿透高亮框，可一边手动滚动或开启自动向下滚轮（`Space`），实时去重拼接、剔除固定导航顶/底栏并预览长图条，完成后支持直接复制、保存或贴图。
+- **区域录屏 / GIF (`G`)**：独立录制框自动通过 `WDA_EXCLUDEFROMCAPTURE` 免疫自身框体入画，支持 H.264 MP4（15/30/60 FPS）与两遍调色板 GIF（10/15/20 FPS）一键导出。
+- **截图美化导出 (`B`)**：6 套极光渐变 / 纯净透明背景预设、圆角裁剪、阴影扩散、画布内边距与极简窗口装饰栏开关，支持从截图工具条星辉按钮、`B` 键或贴图右键菜单直达。
+
+### 5. 外观主题、首次引导与 Windows 系统集成
+- **4 套主题 & 轻量提示**：`LiquidDark`（默认深邃液态玻璃）、`LiquidLight`（通透液态玻璃）、`CyberNeon`（霓虹赛博）、`QuantumIndigo`（量子深空），所有窗口共享 `ui-config.ini` 实时生效；复制/保存/取色触发底部 `GlassToast`。
+- **首次启动前端引导 (`--welcome`)**：4 步无边框液态玻璃向导，支持随时通过托盘右键菜单「新手引导与功能概览...」重开。
+- **Windows 系统集成**：偏好设置支持一键关闭系统「按 PrtSc 打开截图工具」（修改 HKCU 注册表），并支持将 AuraPin 注册为 Windows `ms-screenclip` 默认截图应用（需要以管理员身份运行一次）。
+
+---
+
+## 与原版 Flameshot 的同异
+
+| 维度 | 原版 Flameshot | AuraPin v1.2.0 |
 | --- | --- | --- |
-| **全局热键** | `Ctrl+1` / `PrtSc` | 唤起智能吸附截图 |
-| **全局热键** | `Ctrl+2` | 将剪贴板内容贴在屏幕（图像 / 颜色 / 文件 / 文本） |
-| **截图通用** | `Tab` / `滚轮` / `Alt` | 切换窗口/控件吸附层级 / 强制视觉边缘吸附 |
-| **截图通用** | `F` / `Ctrl+A` / `` ` `` | 任意位置自适应贴边 / 全屏选区 / 显示或隐藏鼠标光标 |
-| **截图通用** | `Shift+C` / `L` / `G` / `B` | 本地 OCR / 滚动长截图 / 区域录屏 GIF / 截图美化导出 |
-| **截图通用** | `Ctrl+T` / `Ctrl+C` / `Ctrl+S` / `Enter` | 贴图到桌面 / 复制 / 保存 / 确认并复制退出 |
-| **放大镜与微调** | `Shift` / `C` / `P` / `WASD` | 切换颜色格式 / 复制像素颜色 / 相对坐标 / 1px 移动或缩放 |
-| **截图辅助** | `Ctrl+Shift+Z` / `F1` / `Esc` | 一键清除全部标注 / 显示或隐藏快捷键卡 / 取消或退出 |
-| **贴图 / 长截图** | `Ctrl+Q` / `Space` | 关闭当前激活贴图 / 切换长截图自动滚动 |
+| **底层基因** | C++ / Qt 6 / GPLv3 / 工具对象撤销栈 / 单实例托盘 | 完整保留 Flameshot 核心标注工具、8 手柄微调、撤销重做、对象图层编辑与 CLI |
+| **选区识别** | 仅手动拖选矩形 | **Win32 + UIA + 视觉射线智能吸附**、`Tab`/滚轮切层、`F` 自适应、悬停态一键截取 |
+| **放大镜与贴图** | 无放大镜，仅基础图片钉图 | **实时网格放大镜取色** + **图像/色卡/文件/文本 4 类贴图**（鼠标穿透、缩放胶囊、双击关闭） |
+| **效率扩展引擎** | 无 | **本地离线 RapidOCR** + **滚动长截图** + **MP4/GIF 录屏** + **美化导出** + **延迟截图** |
+| **UI 与首次体验** | 传统原生控件 + 紫色外观；安装启动直接进托盘无引导 | **4 套整体液态玻璃 / 赛博主题** + Win11 DWM Acrylic + **4 步首次启动前端引导界面** |
+| **快捷键与系统集成** | Windows 易受 `Shift+数字` 失效影响；系统热键较少且设置分散 | **全量 50+ 快捷键自定义与防冲突检测**（修复 Windows 符号键），集成 `PrtSc` 解除与 `ms-screenclip` 注册 |
+| **联网与精简** | 含在线 Imgur 上传、更新检查等跨平台选项 | **专注 Windows 10/11 (x64) 100% 本地离线零广告**，移除冗余联网入口 |
+
+---
+
+## 默认快捷键速查（全部可自定义）
+
+> 以下全部全局热键与软件内快捷键均可在「偏好设置 -> 快捷键与系统」中搜索、修改或清空禁用（支持 `Shift+数字` 跨键盘符号兼容，文字工具输入期间不抢占单字母输入）。
+
+### 1. 全局热键与系统触发
+| 默认按键 | 功能说明 | 内部标识 |
+| --- | --- | --- |
+| `Ctrl+1` | 唤起智能吸附截图（可在全局热键栏自定义） | `GlobalHotkey/Capture` |
+| `PrtSc` (`PrintScreen`) | 快速唤起智能吸附截图（可在设置中独立开关并解除系统强占） | `GlobalHotkey/PrintScreenEnabled` |
+| `Ctrl+2` | 将剪贴板内容贴在屏幕（图像 / 颜色 / 文件 / 文本） | `GlobalHotkey/Pin` |
+
+### 2. 截图通用与效率动作
+| 默认按键 | 功能说明 | 内部标识 |
+| --- | --- | --- |
+| `Tab` / `鼠标滚轮` / `Alt` | 悬停态切换吸附层级 / 强制视觉边缘射线识别 | 内建悬停交互 |
+| `双击左键` / `Enter` | 悬停或锁定态完成截图并复制到剪贴板 | `TYPE_ACCEPT` / `copyOnDoubleClick` |
+| `Ctrl+C` / `Ctrl+S` | 复制当前选区截图到剪贴板 / 保存到本地文件 | `TYPE_COPY` / `TYPE_SAVE` |
+| `Ctrl+T` / `Ctrl+O` | 将当前选区贴图到桌面 / 选择外部应用打开截图 | `TYPE_PIN` / `TYPE_OPEN_APP` |
+| `Shift+C` / `L` / `G` / `B` | 本地离线 OCR / 滚动长截图 / 区域录屏 GIF / 截图美化导出 | `TYPE_OCR` / `TYPE_LONG_CAPTURE` / `TYPE_RECORD_SCREEN` / `TYPE_BEAUTIFY` |
+| `F` / `Ctrl+A` / `` ` `` | 任意位置自适应贴合内容 / 选区扩大至全屏 / 显示或隐藏鼠标光标 | `TYPE_AUTO_FIT` / `TYPE_SELECT_ALL` / `TYPE_TOGGLE_CURSOR` |
+| `Ctrl+Backspace` / `Ctrl+Q` / `Esc` | 取消当前选区退回悬停 / 退出截图界面 / 退出编辑框或关闭截图 | `TYPE_CANCEL` / `TYPE_EXIT` |
+
+### 3. 标注绘制与编辑工具
+| 默认按键 | 功能说明 | 内部标识 |
+| --- | --- | --- |
+| `Shift+1` | 矩形 / 形状轮廓工具（可在工具属性栏切实心/空心） | `TYPE_SELECTION` |
+| `Shift+2` | 椭圆 / 圆形工具 | `TYPE_CIRCLE` |
+| `Shift+3` | 自由画笔工具 | `TYPE_PENCIL` |
+| `Shift+4` | 箭头标注工具 | `TYPE_ARROW` |
+| `Shift+5` | 直线绘制工具 | `TYPE_DRAWER` |
+| `Shift+6` | 文字标注工具（输入完成后按 `Ctrl+Enter` 提交） | `TYPE_TEXT` / `TYPE_COMMIT_CURRENT_TOOL` |
+| `Shift+7` | 数字自动递增步骤序号标记 | `TYPE_CIRCLECOUNT` |
+| `Shift+8` | 马赛克 / 像素化隐私模糊工具 | `TYPE_PIXELATE` |
+| `未绑定（可自定义）` | 实心矩形 / 荧光高亮笔 / 区域反色 | `TYPE_RECTANGLE` / `TYPE_MARKER` / `TYPE_INVERT` |
+| `Ctrl+M` | 拖动整体选区位置 | `TYPE_MOVESELECTION` |
+| `Ctrl+Z` / `Ctrl+Y` | 撤销上一步标注 / 重做下一步标注 | `TYPE_UNDO` / `TYPE_REDO` |
+| `Del` / `Ctrl+Shift+Z` | 删除当前选中的标注对象 / 一键清除全部标注 | `TYPE_DELETE_CURRENT_TOOL` / `TYPE_CLEAR_ANNOTATIONS` |
+| `右键菜单` / `鼠标滚轮` | 显示颜色选择器 / 实时更改画笔或文字大小（也可绑定尺寸快捷键） | `TYPE_SIZEINCREASE` / `TYPE_SIZEDECREASE` |
+
+### 4. 选区微调、放大镜与独立浮窗
+| 默认按键 | 功能说明 | 内部标识 |
+| --- | --- | --- |
+| `Left` / `Right` / `Up` / `Down` | 将当前选区向对应方向移动 `1px` | `TYPE_MOVE_LEFT/RIGHT/UP/DOWN` |
+| `Shift + Left/Right/Up/Down` | 将选区右/下边缘向对应方向调整 `1px` | `TYPE_RESIZE_LEFT/RIGHT/UP/DOWN` |
+| `Ctrl+Shift + Left/Right` | 水平对称减少 / 增加选区宽度 `2px` | `TYPE_SYM_RESIZE_LEFT/RIGHT` |
+| `Ctrl+Shift + Up/Down` | 垂直对称增加 / 减少选区高度 `2px` | `TYPE_SYM_RESIZE_UP/DOWN` |
+| `W / A / S / D` | 悬停态 1px 移动光标；锁定选区移动 1px（`Shift+WASD` 调整尺寸） | 内建高精度微调 |
+| `Shift` / `C` / `P` | 放大镜切换颜色格式 / 复制当前像素色值 / 切换全局与相对坐标 | `TYPE_COPY_COLOR` / `TYPE_TOGGLE_COORD_MODE` |
+| `Space` / `F1` | 显示或隐藏左侧属性工具面板 / 显示或隐藏左下角快捷键提示卡 | `TYPE_TOGGLE_PANEL` / `TYPE_TOGGLE_SHORTCUT_HELP` |
+| `未绑定（可自定义）` | 弹出独立吸管取色面板 | `TYPE_GRAB_COLOR` |
+| `贴图窗口: Ctrl+Q` / `长截图: Space` | 关闭当前激活贴图窗口 / 切换长截图自动滚轮滚动 | `TYPE_CLOSE_ACTIVE_PIN_WINDOW` / `TYPE_LONG_AUTO_SCROLL` |
 
 ---
 
@@ -64,8 +141,8 @@ E:\code\flameshot-custom\
 │   ├── ocr/                    # RapidOCR-json 进程封装、排版与双栏对比界面
 │   ├── recording/              # FFmpeg gdigrab MP4 / GIF 录制引擎与 HUD
 │   ├── tools/pin/              # 图像、颜色、文件、文本贴图浮窗管理
-│   ├── utils/                  # SmartRegionDetector、LiquidGlassTheme、ShortcutMatcher、ConfigHandler
-│   └── widgets/                # CaptureWidget、GlassToast、DelayCountdownWidget、放大镜与托盘菜单
+│   ├── utils/                  # SmartRegionDetector、LiquidGlassTheme、ShortcutMatcher、WinIntegration
+│   └── widgets/                # CaptureWidget、WelcomeGuideDialog、GlassToast、DelayCountdownWidget 等
 └── tests/                      # 覆盖核心引擎的 9 组 Qt Test 单元测试套件
 ```
 
@@ -74,12 +151,13 @@ E:\code\flameshot-custom\
 ## 版本管理与历史版本保留策略
 
 - **单调递增，每改必升**：本项目通过根目录 `VERSION` 文件作为唯一版本号源（驱动 CMake、`AuraPin.exe` 文件属性、`AuraPin-cli --version` 与 NSIS 安装包命名）；**每次更新功能均严格升级版本号（遵循 SemVer `MAJOR.MINOR.PATCH`），禁止覆盖既有版本。**
-- **历史版本完整保留**：每次执行打包或发版脚本，旧版本单文件安装程序均完整保留在 `release/` 目录中（例如 `AuraPin-Setup-1.0.0.exe` 与 `AuraPin-Setup-1.1.0.exe` 共存），`release/SHA256SUMS.txt` 自动汇总所有留存版本的 SHA256 校验值；Git 仓库中每个正式版本均保留对应的 Annotated Tag（如 `v1.1.0`）。
+- **历史版本完整保留**：每次执行打包或发版脚本，旧版本单文件安装程序均完整保留在 `release/` 目录中（例如 `AuraPin-Setup-1.0.0.exe`、`AuraPin-Setup-1.1.0.exe`、`AuraPin-Setup-1.2.0.exe` 共存），`release/SHA256SUMS.txt` 自动汇总所有留存版本的 SHA256 校验值；Git 仓库中每个正式版本均保留对应的 Annotated Tag（如 `v1.2.0`）。
 
 ### 已归档版本一览
 
 | 版本 | 发布日期 | 核心变更摘要 | 安装包产物 |
 | --- | --- | --- | --- |
+| **v1.2.0** | 2026-12-18 | 新增 4 步首次启动液态玻璃引导界面 (`WelcomeGuideDialog`)；迁入 Windows PrtSc 占用解除与 `ms-screenclip` 注册；统一截图快捷键匹配修复 `Shift+2..8` 与悬停 `Ctrl+Q`；完善 README 全功能清单 | `release/AuraPin-Setup-1.2.0.exe` |
 | **v1.1.0** | 2026-12-18 | 新增液态玻璃 `GlassToast`、贴图缩放百分比胶囊与双击关闭、`3s/5s/10s` 延迟截图倒计时、截图美化导出 (`B`)、版本管理与全项目审查优化 | `release/AuraPin-Setup-1.1.0.exe` |
 | **v1.0.0** | 2026-12-18 | 首个 AuraPin 正式基线：智能吸附截图、多类型贴图、本地离线 RapidOCR、滚动长截图、MP4/GIF 录屏、整体液态玻璃 4 主题、全量快捷键自定义 | `release/AuraPin-Setup-1.0.0.exe` |
 
@@ -104,7 +182,10 @@ powershell -ExecutionPolicy Bypass -File E:\code\flameshot-custom\scripts\run-te
 powershell -ExecutionPolicy Bypass -File E:\code\flameshot-custom\scripts\build-installer.ps1 -Reconfigure
 
 # 3. 功能更新时升级版本号并保留旧版本（自动更新 VERSION、跑单测、重打包、汇总 SHA256SUMS.txt，可选提交与打 Tag）
-powershell -ExecutionPolicy Bypass -File E:\code\flameshot-custom\scripts\release.ps1 -Version 1.1.0 -Commit -Tag
+powershell -ExecutionPolicy Bypass -File E:\code\flameshot-custom\scripts\release.ps1 -Version 1.2.0 -Commit -Tag
+
+# 4. 调试或重看首次启动引导向导
+E:\code\flameshot-custom\dist\AuraPin.exe --welcome
 ```
 
 ---

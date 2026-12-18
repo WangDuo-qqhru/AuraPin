@@ -57,6 +57,7 @@ public:
     void openLongCapture(const QRect& logicalRect, const QRect& physicalRect);
     void openRecording(const QRect& logicalRect, const QRect& physicalRect);
     void showBeautifyDialog(const QPixmap& capture);
+    void showWelcomeGuide();
     void disableAllPinClickThrough();
     void closeAllPins();
 #ifdef Q_OS_WIN
@@ -115,6 +116,7 @@ private:
     int m_pendingSilentOcr{ 0 };
     QPointer<QWidget> m_activeLongCapture;
     QPointer<QWidget> m_activeRecorder;
+    QPointer<QWidget> m_welcomeDialog;
 #ifdef Q_OS_WIN
     GlobalShortcutFilter* m_globalShortcutFilter{ nullptr };
 #endif

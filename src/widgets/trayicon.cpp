@@ -189,6 +189,13 @@ void TrayIcon::initMenu()
             Flameshot::instance(),
             &Flameshot::config);
 
+    auto* welcomeAction =
+      new QAction(QStringLiteral("新手引导与功能概览..."), this);
+    connect(welcomeAction,
+            &QAction::triggered,
+            FlameshotDaemon::instance(),
+            &FlameshotDaemon::showWelcomeGuide);
+
     QAction* quitAction = new QAction(QStringLiteral("退出"), this);
     connect(quitAction, &QAction::triggered, qApp, &QCoreApplication::quit);
 
@@ -213,6 +220,7 @@ void TrayIcon::initMenu()
     m_menu->addSeparator();
     m_menu->addAction(openSavePathAction);
     m_menu->addAction(configAction);
+    m_menu->addAction(welcomeAction);
     m_menu->addSeparator();
     m_menu->addAction(quitAction);
 }

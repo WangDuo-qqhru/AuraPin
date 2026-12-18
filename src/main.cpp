@@ -20,6 +20,7 @@
 #include "utils/filenamehandler.h"
 #include "utils/pathinfo.h"
 #include "utils/valuehandler.h"
+#include "widgets/welcomeguidedialog.h"
 
 #if !(defined(Q_OS_MACOS) || defined(Q_OS_WIN))
 #include "core/flameshotdbusadapter.h"
@@ -228,8 +229,15 @@ int main(int argc, char* argv[])
     QCoreApplication::setOrganizationName(QStringLiteral("AuraPin"));
     QNetworkProxyFactory::setUseSystemConfiguration(true);
 
-    // no arguments, just launch AuraPin
-    if (argc == 1) {
+    const bool isDaemonLaunch =
+      (argc == 1) ||
+      (argc == 2 && (qstrcmp(argv[1], "--autostart") == 0 ||
+                     qstrcmp(argv[1], "--welcome") == 0));
+    const bool isAutostart = (argc == 2 && qstrcmp(argv[1], "--autostart") == 0);
+    const bool forceWelcome = (argc == 2 && qstrcmp(argv[1], "--welcome") == 0);
+
+    // no arguments, --autostart, or --welcome: launch AuraPin daemon
+    if (isDaemonLaunch) {
         QApplication app(argc, argv);
 
 #ifdef USE_KDSINGLEAPPLICATION
@@ -245,7 +253,8 @@ int main(int argc, char* argv[])
 #if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
             QByteArray msg;
             QDataStream stream(&msg, QIODevice::WriteOnly);
-            stream << QStringLiteral("notifyAlreadyRunning");
+            stream << (forceWelcome ? QStringLiteral("showWelcomeGuide")
+                                    : QStringLiteral("notifyAlreadyRunning"));
             kdsa.sendMessage(msg);
 #endif
             return 0; // Quit
@@ -255,6 +264,14 @@ int main(int argc, char* argv[])
         configureApp(true, translator, qtTranslator);
         auto c = Flameshot::instance();
         FlameshotDaemon::start();
+
+        if (forceWelcome || (!isAutostart && !WelcomeGuideDialog::isCompleted())) {
+            QTimer::singleShot(150, []() {
+                if (FlameshotDaemon::instance()) {
+                    FlameshotDaemon::instance()->showWelcomeGuide();
+                }
+            });
+        }
 
 #if defined(USE_KDSINGLEAPPLICATION) &&                                        \
   (defined(Q_OS_MACOS) || defined(Q_OS_WIN))

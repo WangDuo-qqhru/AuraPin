@@ -15,6 +15,7 @@
 #include "widgets/capture/capturewidget.h"
 #include "widgets/glasstoast.h"
 #include "widgets/trayicon.h"
+#include "widgets/welcomeguidedialog.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -604,6 +605,19 @@ void FlameshotDaemon::showBeautifyDialog(const QPixmap& capture)
     attachWidget(new BeautifyDialog(capture));
 }
 
+void FlameshotDaemon::showWelcomeGuide()
+{
+    if (m_welcomeDialog) {
+        m_welcomeDialog->show();
+        m_welcomeDialog->raise();
+        m_welcomeDialog->activateWindow();
+        return;
+    }
+    auto* dlg = new WelcomeGuideDialog();
+    m_welcomeDialog = dlg;
+    attachWidget(dlg);
+}
+
 void FlameshotDaemon::attachPin(const QPixmap& pixmap, QRect geometry)
 {
     auto* pin = new PinWidget(pixmap, geometry);
@@ -861,10 +875,16 @@ void FlameshotDaemon::messageReceivedFromSecondaryInstance(
         }
     } else if (methodCall == QStringLiteral("pinFromClipboard")) {
         FlameshotDaemon::instance()->attachPinFromClipboard();
+    } else if (methodCall == QStringLiteral("showWelcomeGuide")) {
+        FlameshotDaemon::instance()->showWelcomeGuide();
     } else if (methodCall == QStringLiteral("notifyAlreadyRunning")) {
-        FlameshotDaemon::instance()->sendTrayNotification(
-          QStringLiteral("AuraPin 已在后台托盘运行，按全局快捷键或点击托盘图标即可截图"),
-          QStringLiteral("AuraPin 极光贴图"));
+        if (!WelcomeGuideDialog::isCompleted()) {
+            FlameshotDaemon::instance()->showWelcomeGuide();
+        } else {
+            FlameshotDaemon::instance()->sendTrayNotification(
+              QStringLiteral("AuraPin 已在后台托盘运行，按全局快捷键或点击托盘图标即可截图"),
+              QStringLiteral("AuraPin 极光贴图"));
+        }
     } else if (methodCall == QStringLiteral("runOcr")) {
         QPixmap capture;
         qreal dpr = 0.0;

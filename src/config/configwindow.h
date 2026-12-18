@@ -137,7 +137,10 @@ private:
     QKeySequenceEdit* m_captureHotkeyEdit{ nullptr };
     QKeySequenceEdit* m_pinHotkeyEdit{ nullptr };
     QCheckBox* m_printScreenCheck{ nullptr };
+    QCheckBox* m_disableWinSnippingCheck{ nullptr };
+    QCheckBox* m_msScreenclipCheck{ nullptr };
     QLabel* m_hotkeyStatusLabel{ nullptr };
+    QLabel* m_winIntegrationStatusLabel{ nullptr };
     QLabel* m_configPathLabel{ nullptr };
     QLabel* m_subTitleLabel{ nullptr };
     QLabel* m_navFooterLabel{ nullptr };

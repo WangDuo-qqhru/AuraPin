@@ -54,7 +54,7 @@ SetCompressorDictSize 32
 !define MUI_WELCOMEPAGE_TEXT "${APP_DISPLAY} 是一款轻量、零广告、完全本地离线运行的屏幕捕捉与桌面贴图工具。$\r$\n$\r$\n核心能力：$\r$\n  •  窗口/控件智能吸附截图与像素放大镜$\r$\n  •  剪贴板图像、颜色、文本与文件悬浮贴图$\r$\n  •  内置离线 RapidOCR 文字识别与长截图、录屏 GIF$\r$\n$\r$\n点击 [下一步] 选择安装位置并完成快捷选项配置。"
 
 !define MUI_FINISHPAGE_TITLE "${APP_DISPLAY} 安装完成"
-!define MUI_FINISHPAGE_TEXT "${APP_DISPLAY} 已成功安装到您的计算机。$\r$\n$\r$\n您可以随时通过系统托盘或全局快捷键（默认 Ctrl+1 截图 / Ctrl+2 贴图）唤起使用。"
+!define MUI_FINISHPAGE_TEXT "${APP_DISPLAY} 已成功安装到您的计算机。$\r$\n$\r$\n首次启动将自动展示 4 步液态玻璃新手引导，帮助您快速体验智能吸附截图、多类型贴图、本地 OCR 与个性化外观；您也可随时通过系统托盘或全局快捷键（默认 Ctrl+1 截图 / Ctrl+2 贴图）唤起使用。"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${APP_EXE}"
 !define MUI_FINISHPAGE_RUN_TEXT "立即启动 ${APP_DISPLAY}"
 
@@ -146,7 +146,7 @@ Section "核心程序与本地离线引擎" SecCore
   ${EndIf}
 
   ${If} $OptAutostart == 1
-    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "AuraPin" '"$INSTDIR\${APP_EXE}"'
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "AuraPin" '"$INSTDIR\${APP_EXE}" --autostart'
   ${EndIf}
   DoneShortcuts:
 SectionEnd

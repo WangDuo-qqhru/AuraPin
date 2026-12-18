@@ -5,6 +5,7 @@
 #include "core/flameshotdaemon.h"
 #ifdef Q_OS_WIN
 #include "core/globalshortcutfilter.h"
+#include "utils/winintegration.h"
 #endif
 #include "ocr/rapidocrengine.h"
 #include "recording/screenrecorder.h"
@@ -1266,6 +1267,98 @@ QWidget* ConfigWindow::buildAboutPage()
     hkBtnRow->addWidget(m_hotkeyStatusLabel, 1);
     hLay->addLayout(hkBtnRow);
 
+#ifdef Q_OS_WIN
+    auto* sysIntDiv = new QFrame(hotkeyCard);
+    sysIntDiv->setFrameShape(QFrame::HLine);
+    sysIntDiv->setFixedHeight(1);
+    sysIntDiv->setStyleSheet(QStringLiteral("background: rgba(140, 160, 200, 50);"));
+    hLay->addSpacing(4);
+    hLay->addWidget(sysIntDiv);
+
+    hLay->addWidget(makeSwitchRow(
+      QStringLiteral("解除 Windows 系统强占 PrintScreen 键"),
+      QStringLiteral("关闭系统「使用 PrtSc 键打开屏幕截图」，避免按下 PrtSc 弹出系统截图工具（重登或重启后稳定生效）"),
+      &m_disableWinSnippingCheck));
+    connect(m_disableWinSnippingCheck,
+            &QCheckBox::toggled,
+            this,
+            [this](bool checked) {
+                if (m_loading) {
+                    return;
+                }
+                if (WinIntegration::setPrintScreenSnippingDisabled(checked)) {
+                    GlassToast::showMessage(
+                      checked ? QStringLiteral("已写入注册表解除系统 PrtSc 占用")
+                              : QStringLiteral("已恢复 Windows 默认 PrtSc 行为"));
+                    if (m_winIntegrationStatusLabel) {
+                        m_winIntegrationStatusLabel->setStyleSheet(
+                          QStringLiteral("color: #00E59B; font-weight: 600;"));
+                        m_winIntegrationStatusLabel->setText(
+                          checked ? QStringLiteral("● 已解除系统 PrtSc 强占（若未生效请重新登录 Windows）")
+                                  : QStringLiteral("● 已恢复 Windows 默认 PrtSc 设置"));
+                    }
+                } else {
+                    m_loading = true;
+                    m_disableWinSnippingCheck->setChecked(!checked);
+                    m_loading = false;
+                    QMessageBox::warning(
+                      this,
+                      QStringLiteral("AuraPin 系统集成"),
+                      QStringLiteral("修改当前用户注册表失败，请检查系统权限或安全软件拦截。"));
+                }
+            });
+
+    hLay->addWidget(makeSwitchRow(
+      QStringLiteral("注册 AuraPin 为 Windows 默认截图应用 (ms-screenclip)"),
+      QStringLiteral("将系统 ms-screenclip 协议指向 AuraPin（修改 HKLM 需要以管理员身份运行一次）"),
+      &m_msScreenclipCheck));
+    connect(m_msScreenclipCheck, &QCheckBox::toggled, this, [this](bool checked) {
+        if (m_loading) {
+            return;
+        }
+        QString errMsg;
+        const bool ok = checked ? WinIntegration::registerMsScreenclip(&errMsg)
+                                : WinIntegration::unregisterMsScreenclip(&errMsg);
+        if (!ok) {
+            m_loading = true;
+            m_msScreenclipCheck->setChecked(!checked);
+            m_loading = false;
+            if (m_winIntegrationStatusLabel) {
+                m_winIntegrationStatusLabel->setStyleSheet(
+                  QStringLiteral("color: #FF5C8F; font-weight: 600;"));
+                m_winIntegrationStatusLabel->setText(
+                  QStringLiteral("⚠ 系统协议注册需要管理员权限"));
+            }
+            QMessageBox::information(
+              this,
+              QStringLiteral("AuraPin · 需要管理员权限"),
+              errMsg.isEmpty()
+                ? QStringLiteral("该操作需修改系统注册表 HKLM，请右键 AuraPin 选择「以管理员身份运行」一次后再勾选。")
+                : errMsg);
+        } else {
+            GlassToast::showMessage(
+              checked ? QStringLiteral("已注册 ms-screenclip 默认截图协议")
+                      : QStringLiteral("已取消 ms-screenclip 系统协议关联"));
+            if (m_winIntegrationStatusLabel) {
+                m_winIntegrationStatusLabel->setStyleSheet(
+                  QStringLiteral("color: #00E59B; font-weight: 600;"));
+                m_winIntegrationStatusLabel->setText(
+                  checked ? QStringLiteral("● 已注册为 Windows ms-screenclip 应用")
+                          : QStringLiteral("● 已取消 ms-screenclip 关联"));
+            }
+        }
+    });
+
+    m_winIntegrationStatusLabel = new QLabel(
+      WinIntegration::isRunningAsAdmin()
+        ? QStringLiteral("● 当前以管理员身份运行，可直接注册/解除系统默认截图协议")
+        : QStringLiteral("● PrtSc 占用解除即时可用；注册 ms-screenclip 协议需管理员身份运行一次"),
+      hotkeyCard);
+    m_winIntegrationStatusLabel->setProperty("rowDesc", true);
+    m_winIntegrationStatusLabel->setWordWrap(true);
+    hLay->addWidget(m_winIntegrationStatusLabel);
+#endif
+
     layout->addWidget(hotkeyCard);
 
     // 2. Search bar + Reset All App Shortcuts bar
@@ -1388,10 +1481,10 @@ QWidget* ConfigWindow::buildAboutPage()
             { QStringLiteral("TYPE_RESIZE_DOWN"), QStringLiteral("选区底边向下缩放 1px") },
             { QStringLiteral("TYPE_RESIZE_LEFT"), QStringLiteral("选区右边向左缩放 1px") },
             { QStringLiteral("TYPE_RESIZE_RIGHT"), QStringLiteral("选区右边向右缩放 1px") },
-            { QStringLiteral("TYPE_SYM_RESIZE_UP"), QStringLiteral("选区垂直对称缩小") },
-            { QStringLiteral("TYPE_SYM_RESIZE_DOWN"), QStringLiteral("选区垂直对称放大") },
-            { QStringLiteral("TYPE_SYM_RESIZE_LEFT"), QStringLiteral("选区水平对称缩小") },
-            { QStringLiteral("TYPE_SYM_RESIZE_RIGHT"), QStringLiteral("选区水平对称放大") },
+            { QStringLiteral("TYPE_SYM_RESIZE_UP"), QStringLiteral("选区垂直对称增加高度 2px") },
+            { QStringLiteral("TYPE_SYM_RESIZE_DOWN"), QStringLiteral("选区垂直对称减少高度 2px") },
+            { QStringLiteral("TYPE_SYM_RESIZE_LEFT"), QStringLiteral("选区水平对称减少宽度 2px") },
+            { QStringLiteral("TYPE_SYM_RESIZE_RIGHT"), QStringLiteral("选区水平对称增加宽度 2px") },
           },
         },
     };
@@ -1588,6 +1681,14 @@ void ConfigWindow::loadAllValues()
     }
     if (m_printScreenCheck) {
         m_printScreenCheck->setChecked(prtScr);
+    }
+    if (m_disableWinSnippingCheck) {
+        m_disableWinSnippingCheck->setChecked(
+          WinIntegration::isPrintScreenSnippingDisabled());
+    }
+    if (m_msScreenclipCheck) {
+        m_msScreenclipCheck->setChecked(
+          WinIntegration::isMsScreenclipRegistered());
     }
 #endif
 

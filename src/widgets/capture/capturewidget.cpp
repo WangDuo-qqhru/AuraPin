@@ -513,31 +513,12 @@ void CaptureWidget::initButtons()
             case CaptureTool::TYPE_REDO:
             case CaptureTool::TYPE_PIN:
             case CaptureTool::TYPE_SELECTION:
-                // nothing to do, just skip non-dynamic buttons with existing
-                // custom handlers
-                break;
+            case CaptureTool::TYPE_ACCEPT:
+            case CaptureTool::TYPE_EXIT:
             default:
-                // Set shortcuts for a tool
-                QString shortcut =
-                  ConfigHandler().shortcut(QVariant::fromValue(t).toString());
-                if (!shortcut.isEmpty()) {
-                    auto shortcuts = newShortcut(shortcut, this, nullptr);
-                    for (auto* sc : shortcuts) {
-                        connect(sc, &QShortcut::activated, this, [=, this]() {
-                            if (m_toolWidget ||
-                                (m_activeTool && m_activeTool->editMode())) {
-                                return;
-                            }
-                            if (m_hoverDetectMode) {
-                                if (m_hoverRect.isEmpty()) {
-                                    return;
-                                }
-                                lockHoverSelection(m_hoverRect);
-                            }
-                            setState(b);
-                        });
-                    }
-                }
+                // 所有工具与动作快捷键均在 CaptureWidget::keyPressEvent 中通过
+                // ShortcutMatcher 统一匹配，避免 Windows Shift+数字符号键失效，
+                // 并保证文字编辑态不抢占单键字母输入。
                 break;
         }
 
@@ -1372,6 +1353,10 @@ void CaptureWidget::keyPressEvent(QKeyEvent* e)
         ConfigHandler cfg;
 
         // 全部可自定义的非文字编辑期动作统一由此匹配，避免单键干扰文字工具输入
+        if (ShortcutMatcher::matches(e, cfg.shortcut(QStringLiteral("TYPE_EXIT")))) {
+            close();
+            return;
+        }
         if (ShortcutMatcher::matches(
               e, cfg.shortcut(QStringLiteral("TYPE_TOGGLE_SHORTCUT_HELP")))) {
             toggleShortcutOverlay();
@@ -1380,6 +1365,19 @@ void CaptureWidget::keyPressEvent(QKeyEvent* e)
         if (ShortcutMatcher::matches(
               e, cfg.shortcut(QStringLiteral("TYPE_CLEAR_ANNOTATIONS")))) {
             clearAllAnnotations();
+            return;
+        }
+        if (ShortcutMatcher::matches(
+              e, cfg.shortcut(QStringLiteral("TYPE_TOGGLE_PANEL")))) {
+            togglePanel();
+            return;
+        }
+        if (ShortcutMatcher::matches(
+              e, cfg.shortcut(QStringLiteral("TYPE_GRAB_COLOR")))) {
+            if (m_hoverDetectMode && !m_hoverRect.isEmpty()) {
+                lockHoverSelection(m_hoverRect);
+            }
+            startColorGrab();
             return;
         }
         if (ShortcutMatcher::matches(e, cfg.shortcut(QStringLiteral("TYPE_PIN")))) {
@@ -1463,6 +1461,40 @@ void CaptureWidget::keyPressEvent(QKeyEvent* e)
         if (ShortcutMatcher::matches(
               e, cfg.shortcut(QStringLiteral("TYPE_BEAUTIFY")))) {
             triggerBeautifyAction();
+            return;
+        }
+
+        // 统一匹配工具栏动作与标注绘制工具（含 Shift+2..8 及自定义单键）
+        for (auto it = m_buttonsByType.cbegin(); it != m_buttonsByType.cend();
+             ++it) {
+            const CaptureTool::Type toolType = it.key();
+            if (toolType == CaptureTool::TYPE_UNDO ||
+                toolType == CaptureTool::TYPE_REDO ||
+                toolType == CaptureTool::TYPE_PIN ||
+                toolType == CaptureTool::TYPE_SELECTION ||
+                toolType == CaptureTool::TYPE_ACCEPT ||
+                toolType == CaptureTool::TYPE_EXIT) {
+                continue;
+            }
+            CaptureToolButton* btn = it.value();
+            if (!btn) {
+                continue;
+            }
+            const QString sc =
+              cfg.shortcut(QVariant::fromValue(toolType).toString());
+            if (!ShortcutMatcher::matches(e, sc)) {
+                continue;
+            }
+            const bool sizeAdjust =
+              (toolType == CaptureTool::TYPE_SIZEINCREASE ||
+               toolType == CaptureTool::TYPE_SIZEDECREASE);
+            if (m_hoverDetectMode && !sizeAdjust) {
+                if (m_hoverRect.isEmpty()) {
+                    return;
+                }
+                lockHoverSelection(m_hoverRect);
+            }
+            setState(btn);
             return;
         }
 
@@ -2181,13 +2213,6 @@ void CaptureWidget::initShortcuts()
 
     newShortcut(
       QKeySequence(ConfigHandler().shortcut("TYPE_REDO")), this, SLOT(redo()));
-
-    newShortcut(QKeySequence(ConfigHandler().shortcut("TYPE_TOGGLE_PANEL")),
-                this,
-                SLOT(togglePanel()));
-    newShortcut(QKeySequence(ConfigHandler().shortcut("TYPE_GRAB_COLOR")),
-                this,
-                SLOT(startColorGrab()));
 
     newShortcut(QKeySequence(ConfigHandler().shortcut("TYPE_RESIZE_LEFT")),
                 m_selection,

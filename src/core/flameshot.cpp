@@ -3,7 +3,7 @@
 
 #include "flameshot.h"
 #include "core/flameshotdaemon.h"
-#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS)
 #include "qhotkey.h"
 #endif
 
@@ -96,7 +96,7 @@ void raiseAboveMenuBar(QWidget* widget)
 Flameshot::Flameshot()
   : m_haveExternalWidget(false)
   , m_captureWindow(nullptr)
-#if (defined(Q_OS_MACOS) || defined(Q_OS_WIN))
+#if defined(Q_OS_MACOS)
   , m_HotkeyScreenshotCapture(nullptr)
 #endif
 #if (defined(Q_OS_MACOS) && ENABLE_IMGUR)
@@ -111,9 +111,7 @@ Flameshot::Flameshot()
     if (!CGPreflightScreenCaptureAccess()) {
         CGRequestScreenCaptureAccess();
     }
-#endif
-#if (defined(Q_OS_MACOS) || defined(Q_OS_WIN))
-    // Set global shortcuts for MacOS or Windows
+    // Set global shortcuts for MacOS (Windows uses GlobalShortcutFilter)
     m_HotkeyScreenshotCapture = new QHotkey(
       QKeySequence(ConfigHandler().shortcut("TAKE_SCREENSHOT")), true, this);
     QObject::connect(m_HotkeyScreenshotCapture,

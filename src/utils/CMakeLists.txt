@@ -45,6 +45,8 @@ ENDIF()
 IF (WIN32)
   target_sources(
     flameshot
-    PRIVATE winlnkfileparse.cpp
+    PRIVATE winintegration.h
+            winintegration.cpp
+            winlnkfileparse.cpp
   )
 ENDIF()

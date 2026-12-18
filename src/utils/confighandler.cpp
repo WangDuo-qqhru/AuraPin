@@ -37,9 +37,19 @@ bool verifyLaunchFile()
     QSettings bootUpSettings(
       "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run",
       QSettings::NativeFormat);
-    bool res =
-      bootUpSettings.value("AuraPin").toString() ==
+    QString rawVal = bootUpSettings.value("AuraPin").toString().trimmed();
+    if (rawVal.endsWith(QStringLiteral("--autostart"), Qt::CaseInsensitive)) {
+        rawVal.chop(QStringLiteral("--autostart").size());
+        rawVal = rawVal.trimmed();
+    }
+    if (rawVal.startsWith(QLatin1Char('"')) &&
+        rawVal.endsWith(QLatin1Char('"')) && rawVal.size() >= 2) {
+        rawVal = rawVal.mid(1, rawVal.size() - 2);
+    }
+    const QString exeNative =
       QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
+    bool res = (QDir::toNativeSeparators(rawVal).compare(
+                  exeNative, Qt::CaseInsensitive) == 0);
 #endif
     return res;
 }
@@ -383,7 +393,8 @@ void ConfigHandler::setStartupLaunch(const bool start)
     if (start) {
         QString app_path =
           QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
-        bootUpSettings.setValue("AuraPin", app_path);
+        bootUpSettings.setValue(
+          "AuraPin", QStringLiteral("\"%1\" --autostart").arg(app_path));
         bootUpSettings.remove("Flameshot");
 
         // set application workdir

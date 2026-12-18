@@ -38,9 +38,25 @@ private slots:
         QVERIFY(ShortcutMatcher::matches(
           Qt::Key_Return, Qt::ControlModifier, QStringLiteral("Ctrl+Enter")));
 
-        // Shift+digit Windows symbol / virtual-key fallback
+        // Shift+digit Windows symbol / virtual-key fallback (Shift+1 .. Shift+8)
         QVERIFY(ShortcutMatcher::matches(
           Qt::Key_Exclam, Qt::ShiftModifier, QStringLiteral("Shift+1"), '1'));
+        QVERIFY(ShortcutMatcher::matches(
+          Qt::Key_At, Qt::ShiftModifier, QStringLiteral("Shift+2"), '2'));
+        QVERIFY(ShortcutMatcher::matches(
+          Qt::Key_NumberSign, Qt::ShiftModifier, QStringLiteral("Shift+3"), '3'));
+        QVERIFY(ShortcutMatcher::matches(
+          Qt::Key_Dollar, Qt::ShiftModifier, QStringLiteral("Shift+4"), '4'));
+        QVERIFY(ShortcutMatcher::matches(
+          Qt::Key_Percent, Qt::ShiftModifier, QStringLiteral("Shift+5"), '5'));
+        QVERIFY(ShortcutMatcher::matches(
+          Qt::Key_AsciiCircum, Qt::ShiftModifier, QStringLiteral("Shift+6"), '6'));
+        QVERIFY(ShortcutMatcher::matches(
+          Qt::Key_Ampersand, Qt::ShiftModifier, QStringLiteral("Shift+7"), '7'));
+        QVERIFY(ShortcutMatcher::matches(
+          Qt::Key_Asterisk, Qt::ShiftModifier, QStringLiteral("Shift+8"), '8'));
+        QVERIFY(!ShortcutMatcher::matches(
+          Qt::Key_Exclam, Qt::NoModifier, QStringLiteral("Shift+1"), '1'));
 
         // Empty or whitespace shortcut never matches
         QVERIFY(!ShortcutMatcher::matches(Qt::Key_L, Qt::NoModifier, QString()));

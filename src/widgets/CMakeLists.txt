@@ -20,6 +20,7 @@ target_sources(
         colorpickerwidget.h
         delaycountdownwidget.h
         glasstoast.h
+        welcomeguidedialog.h
         capture/capturetoolobjects.h
 )
 
@@ -49,6 +50,7 @@ target_sources(
         colorpickerwidget.cpp
         delaycountdownwidget.cpp
         glasstoast.cpp
+        welcomeguidedialog.cpp
         capture/capturetoolobjects.cpp
 )
 

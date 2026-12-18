@@ -3,6 +3,18 @@
 本项目遵循 [语义化版本 (SemVer)](https://semver.org/lang/zh-CN/) 与 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 规范。
 **版本保留策略**：每次功能更新均递增版本号，并在 `release/` 目录与 Git Tag 中完整保留历代历史版本安装包。
 
+## [1.2.0] - 2026-12-18
+
+### 新增特性 (Added)
+- **首次安装 / 首次启动液态玻璃引导界面 (`WelcomeGuideDialog`)**：首次无参启动不再直接静默挂后台，而是自动弹出 4 步极光液态玻璃前端引导向导，支持一键「立即试截一次」、工具箱全景速览、4 套主题实时换肤预览、开机自启 / PrtSc 快捷选项、系统托盘位置示意，并在托盘右键菜单新增「新手引导与功能概览...」入口；安装器自动配置的 `--autostart` 开机启动项不会重复弹引导。
+- **Windows 系统深度集成迁入新版设置页 (`WinIntegration`)**：在「偏好设置 -> 快捷键与系统」中正式新增 **解除 Windows 系统强占 PrintScreen 键**（实时修改 HKCU 注册表）与 **注册 AuraPin 为 Windows 默认截图应用 (`ms-screenclip`)** 两项开关（协议注册更新为 `AuraPin` 专属项，无管理员权限时给出明确引导）。
+- **README 完整功能清单与全量快捷键速查**：将智能吸附、全部标注绘制与编辑、选区对称/像素微调、放大镜取色、贴图/OCR/长截图/录屏/美化、系统集成与全部默认快捷键完整归档至 [README.md](README.md)。
+
+### 修复与优化 (Fixed & Improved)
+- **统一截图工具快捷键匹配，修复 `Shift+2..8` 失效与文字输入吞键**：移除 `CaptureWidget::initButtons()` 中遗留的原生 `QShortcut` 分支，并将工具切换、标注快捷键、显示面板 (`Space`) 与吸管取色统一接入 `ShortcutMatcher`，在 Windows 下按 `Shift+1..8` 稳定触发且不干扰文本输入。
+- **修复悬停态 `Ctrl+Q` 退出与残留幽灵热键**：按 `TYPE_EXIT` (`Ctrl+Q`) 在悬停空白处也能直接退出；移除 Windows 端残留的双重 `QHotkey(Meta+Shift+x)` 注册，统一由 `GlobalShortcutFilter` 管理全部全局系统热键。
+- **修正对称缩放中文名称**：修正设置页中 `TYPE_SYM_RESIZE_UP` / `DOWN` 垂直对称调整高度的中文标签与实效相反的问题，并同步更新 `TestShortcutMatcher` 单元测试回归用例。
+
 ## [1.1.0] - 2026-12-18
 
 ### 新增特性 (Added)
