@@ -3,6 +3,13 @@
 本项目遵循 [语义化版本 (SemVer)](https://semver.org/lang/zh-CN/) 与 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 规范。
 **版本保留策略**：每次功能更新均递增版本号，并在 `release/` 目录与 Git Tag 中完整保留历代历史版本安装包。
 
+## [2.0.2] - 2026-12-18
+
+### 仓库工程化与开源体验优化 (CI, Templates & Metadata)
+- **重构 GitHub Actions 工作流 (`.github/workflows/ci.yml`)**：移除原版上游 6 个会触发私有镜像/旧格式检查报红的遗留工作流，新建 AuraPin 专属 Windows (MSVC 2022 + Qt 6.9.3) 自动化单测与编译检查，并预留可手动触发的 `Ubuntu 24.04` Linux CMake 预览构建任务，便于后续 Linux 端开发验证。
+- **定制 AuraPin 专属 Issue 模板**：重写 `.github/ISSUE_TEMPLATE/` 下的 `bug-report.yaml`、`feature-request.yaml` 与 `question.md`，去除上游官网外链，提供中英双语的 Windows / Linux 环境与版本反馈字段。
+- **更新项目主页元数据并保留 Linux 打包底座**：更新 `CMakeLists.txt` (`GIT_API_URL`、`CPACK_PACKAGE_HOMEPAGE_URL`) 与 `packaging/windows/aurapin-installer.nsi` (`URLInfoAbout`) 指向 `https://github.com/WangDuo-qqhru/AuraPin`，在 `README.md` 补充 Releases 下载直达与 Linux 适配规划，完整保留根目录下 `PKGBUILD`、`snapcraft.yaml`、`flake.nix` 与 `packaging/debian|rpm|flatpak` 打包骨架。
+
 ## [2.0.1] - 2026-12-18
 
 ### 开源合规与工程可移植性 (Open Source & Portability)

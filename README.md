@@ -5,6 +5,11 @@
   <p>
     基于开源 <a href="https://github.com/flameshot-org/flameshot">Flameshot</a> 深度定制 · Windows 10 / 11 (x64) · Qt 6.9 · 100% 本地离线零广告 · GPLv3
   </p>
+  <p>
+    <a href="https://github.com/WangDuo-qqhru/AuraPin"><strong>GitHub 主页</strong></a> ·
+    <a href="https://github.com/WangDuo-qqhru/AuraPin/releases"><strong>下载最新 Windows 安装包 (Releases)</strong></a> ·
+    <a href="https://github.com/WangDuo-qqhru/AuraPin/issues">问题反馈 / 建议</a>
+  </p>
 </div>
 
 ---
@@ -55,7 +60,7 @@
 
 ## 与原版 Flameshot 的同异
 
-| 维度 | 原版 Flameshot | AuraPin v2.0.0 |
+| 维度 | 原版 Flameshot | AuraPin v2.0 |
 | --- | --- | --- |
 | **底层基因** | C++ / Qt 6 / GPLv3 / 工具对象撤销栈 / 单实例托盘 | 完整保留 Flameshot 核心标注工具、8 手柄微调、撤销重做、对象图层编辑与 CLI |
 | **选区识别** | 仅手动拖选矩形 | **Win32 + UIA + 视觉射线智能吸附**、`Tab`/滚轮切层、`F` 自适应、悬停态一键截取 |
@@ -161,6 +166,7 @@ AuraPin/
 
 | 版本 | 发布日期 | 核心变更摘要 | 安装包产物 |
 | --- | --- | --- | --- |
+| **v2.0.2** | 2026-12-18 | **开源仓库治理与 Linux 预研骨架**：重构 `.github/workflows/ci.yml`（Windows 自动单测/构建 + Ubuntu Linux 预览构建），定制 AuraPin 双语 Issue 模板，更新 CMake / NSIS 主页链接并保留全套 Linux 打包骨架 | `release/AuraPin-Setup-2.0.2.exe` |
 | **v2.0.1** | 2026-12-18 | **开源合规与可移植性升级**：补齐 `NOTICE` 与 `THIRD_PARTY_LICENSES.md` 并随包安装分发；全面替换为环境变量构建与探测（零个人硬编码路径）；更新 CPack 元数据 | `release/AuraPin-Setup-2.0.1.exe` |
 | **v2.0.0** | 2026-12-18 | **后台低内存与低系统调用架构重构**：`MemoryTrimmer` 按需工作集治理、`RapidOCR` 60s 空闲自动休眠、`ConfigHandler` 全链路内存缓存、`GlassToast` 延迟释放句柄、共享 RGB32 与长截图 GDI DIB 复用、设置页实时内存与一键释放 | `release/AuraPin-Setup-2.0.0.exe` |
 | **v1.2.0** | 2026-12-18 | 新增 4 步首次启动液态玻璃引导界面 (`WelcomeGuideDialog`)；迁入 Windows PrtSc 占用解除与 `ms-screenclip` 注册；统一截图快捷键匹配修复 `Shift+2..8` 与悬停 `Ctrl+Q`；完善 README 全功能清单 | `release/AuraPin-Setup-1.2.0.exe` |
@@ -195,11 +201,17 @@ powershell -ExecutionPolicy Bypass -File .\scripts\run-tests.ps1
 powershell -ExecutionPolicy Bypass -File .\scripts\build-installer.ps1 -Reconfigure
 
 # 3. 升级版本号并发版（自动更新 VERSION、跑单测、重打包、汇总 SHA256SUMS.txt，可选提交与打 Tag）
-powershell -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Version 2.0.1 -Commit -Tag
+powershell -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Version 2.0.2 -Commit -Tag
 
 # 4. 调试或重看首次启动引导向导
 .\dist\AuraPin.exe --welcome
 ```
+
+---
+
+## 后续规划 (Roadmap)
+
+- **Linux 桌面端适配（X11 / Wayland）**：当前已完整保留原版 `packaging/debian/`、`packaging/rpm/`、`packaging/flatpak/`、`PKGBUILD`、`snapcraft.yaml` 与 `flake.nix` 等打包骨架，并在 `.github/workflows/ci.yml` 预留了 `Ubuntu 24.04` Qt 6 CMake 预览构建任务；后续将逐步把智能吸附、多类型贴图、RapidOCR 集成与液态玻璃主题推进至 Linux 平台。
 
 ---
 

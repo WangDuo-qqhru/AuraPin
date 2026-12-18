@@ -4,8 +4,8 @@ cmake_minimum_required(VERSION 3.22)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" AURAPIN_VERSION_RAW)
 string(STRIP "${AURAPIN_VERSION_RAW}" FLAMESHOT_VERSION)
 
-# Flameshot-org
-set(GIT_API_URL "https://api.github.com/repos/flameshot-org/flameshot/releases/latest")
+# AuraPin repository release API
+set(GIT_API_URL "https://api.github.com/repos/WangDuo-qqhru/AuraPin/releases/latest")
 
 project(
   flameshot
@@ -162,7 +162,7 @@ add_subdirectory(src)
 set(CPACK_PACKAGE_VENDOR "AuraPin Contributors")
 set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Lightweight offline Windows screenshot, pin, OCR, scrolling capture and recording workbench (derived from Flameshot).")
 set(CPACK_PACKAGE_VERSION ${PROJECT_VERSION})
-set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/flameshot-org/flameshot")
+set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/WangDuo-qqhru/AuraPin")
 set(CPACK_PACKAGE_CONTACT "AuraPin Contributors")
 set(CPACK_PACKAGE_ICON "${CMAKE_SOURCE_DIR}/data/img/app/org.flameshot.Flameshot.svg") # TODO: Can any generator make
 # use of this?

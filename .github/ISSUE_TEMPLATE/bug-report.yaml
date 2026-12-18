@@ -1,87 +1,79 @@
-name: Bug Report
-description: Found something you weren't expecting?  Report it here!
-labels: ["Unconfirmed Bug"]
+name: Bug 反馈 / Bug Report
+description: 遇到了异常、闪烁、快捷键或功能故障？欢迎在此反馈 / Report an unexpected behavior or bug in AuraPin.
+labels: ["bug"]
 body:
-- type: markdown
-  attributes:
-    value: |
-      Thanks for taking the time to fill out this bug report.
-      NOTE: Please read the instructions below before filling the form.
-- type: markdown
-  attributes:
-    value: |
-      1. Please write in English, this is the language all maintainers can speak and write.
-      2. Please take a moment to check that your issue doesn't already exist and not already reported.
-      3. Please make sure the solution to your problem is not already mentioned in the FAQ (https://flameshot.org/docs/guide/faq/)
-      4. Please provide the information for each field as complete as possible.
-- type: textarea
-  id: flameshot-ver
-  attributes:
-    label: Flameshot Version
-    description: The Flameshot version (or commit reference) your are running. You can right-click on the tray icon > About > copy
-    placeholder: e.g Flameshot v0.10.1 (065aa98c)
-  validations:
-    required: true
-- type: dropdown
-  id: installation-type
-  attributes:
-    label: Installation Type
-    description: How have you installed flameshot?
-    multiple: true
-    options:
-      - Linux, MacOS, or Windows Package manager (apt, pacman, eopkg, choco, brew, ...)
-      - User repository (AUR)
-      - Flatpak from Flathub
-      - Flatpak from Github
-      - Snap from Snapcraft
-      - Snap from
-      - AppImage
-      - Using the ready-made package from Github Releases
-      - Compiled from source
-  validations:
-    required: true
-- type: input
-  id: os-ver
-  attributes:
-    label: Operating System type and version
-    description: "The operating system you are using Flameshot on:"
-  validations:
-    required: true
-- type: textarea
-  id: description
-  attributes:
-    label: Description
-    description: |
-      Please provide a description of your issue here. Please explain in details what the issue is. If you can, provide screenshots or screen recordings to demonstrate the issue.
-  validations:
+  - type: markdown
+    attributes:
+      value: |
+        感谢提交反馈！为了更快定位问题，请先查看 [README](https://github.com/WangDuo-qqhru/AuraPin#readme) 与已关闭 Issues，并尽量补充复现步骤或截图/录屏。
+        Thank you for reporting! Please check existing issues first and provide clear reproduction steps.
+
+  - type: input
+    id: aurapin-version
+    attributes:
+      label: AuraPin 版本号 / AuraPin Version
+      description: 可在「托盘右键 -> 偏好设置 -> 快捷键与系统」复制版本信息，或运行 `AuraPin-cli.exe --version`
+      placeholder: "例如 / e.g.: AuraPin v2.0.2"
+    validations:
       required: true
-- type: textarea
-  id: steps-to-reproduce
-  attributes:
-    label: Steps to reproduce
-    description: Please write the steps we should take to reproduce this buggy behaviour
-    placeholder: |
-      1. run `flameshot gui`
-      2. select a region on the primary monitor
-      3. save to file
-      4. ...
-  validations:
+
+  - type: dropdown
+    id: installation-type
+    attributes:
+      label: 安装方式 / Installation Type
+      description: 你是通过哪种方式安装或运行 AuraPin 的？
+      multiple: false
+      options:
+        - GitHub Releases 安装包 (AuraPin-Setup-*.exe)
+        - 绿色便携包 (dist/ 目录直接运行)
+        - 源码自行编译 / Built from source
+        - Linux 预研构建 / Linux experimental build
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 操作系统 / Operating System
+      options:
+        - Windows 11 (x64)
+        - Windows 10 (x64)
+        - Linux (X11)
+        - Linux (Wayland)
+        - 其他 / Other
+    validations:
+      required: true
+
+  - type: input
+    id: display-env
+    attributes:
+      label: 显示器与缩放环境 / Display & DPI Setup
+      description: 例如单屏/多屏、DPI 缩放比例（如 100% / 125% / 150%）；若使用 Linux，请附上桌面环境（KDE / GNOME 等）
+      placeholder: "例如：双屏 2K 125% + 1080p 100%"
+    validations:
       required: false
-- type: textarea
-  id: screenshots
-  attributes:
-    label: Screenshots or screen recordings
-    description: If you think it would be beneficial for us to understand the issue, please provide a screenshots or screen recording. For screen recording you can use [Peek](https://github.com/phw/peek)
-- type: textarea
-  id: systeminfo
-  attributes:
-    label: System Information
-    description: |
-      Please provide the detailed information about your computer including:
-        1. Operating system and version
-        2. Your monitor configuration (easiest way would be to add a screenshot of your monitor setup from settings window)
-        3. If using Linux (https://flameshot.org/docs/guide/issue-reporting/):
-          - Your Desktop Environment and your Window Manager
-          - if you are using Xorg or Wayland
-  validations:
+
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述 / Description
+      description: 请描述实际发生了什么，以及你期望的正常表现。
+    validations:
       required: true
+
+  - type: textarea
+    id: steps-to-reproduce
+    attributes:
+      label: 复现步骤 / Steps to Reproduce
+      placeholder: |
+        1. 按 Ctrl+1 触发智能吸附截图
+        2. 移动鼠标至目标窗口或按下 ...
+        3. 出现异常现象 ...
+    validations:
+      required: false
+
+  - type: textarea
+    id: attachments
+    attributes:
+      label: 截图、录屏或日志 / Screenshots or Screen Recordings
+      description: 可直接将截图或 MP4/GIF 录屏拖入此处（如有崩溃或错误提示请一并附上）。

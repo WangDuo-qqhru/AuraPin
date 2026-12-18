@@ -1,0 +1,98 @@
+name: AuraPin CI
+
+on:
+  push:
+    branches: [ main ]
+    paths-ignore:
+      - '**.md'
+      - 'LICENSE'
+      - 'NOTICE'
+      - 'docs/**'
+      - 'data/translations/*.ts'
+  pull_request:
+    branches: [ main ]
+    paths-ignore:
+      - '**.md'
+      - 'LICENSE'
+      - 'NOTICE'
+      - 'docs/**'
+      - 'data/translations/*.ts'
+  workflow_dispatch:
+    inputs:
+      run_linux_preview:
+        description: 'Run experimental Ubuntu 24.04 CMake build check (for upcoming Linux port)'
+        required: false
+        type: boolean
+        default: false
+
+jobs:
+  windows-build-and-test:
+    name: Windows (MSVC 2022 + Qt 6.9.3)
+    runs-on: windows-2022
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Qt 6.9.3
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.9.3'
+          host: 'windows'
+          target: 'desktop'
+          arch: 'win64_msvc2022_64'
+          cache: 'true'
+
+      - name: Ensure Ninja is available
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ninja.exe -ErrorAction SilentlyContinue)) {
+            choco install ninja --no-progress -y
+          }
+
+      - name: Run unit tests
+        shell: pwsh
+        env:
+          AURAPIN_QT_PREFIX: ${{ env.Qt6_DIR }}
+          AURAPIN_MSVC_SETUP: 'C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat'
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          powershell -ExecutionPolicy Bypass -File .\scripts\run-tests.ps1
+
+      - name: Build Release and verify CLI version
+        shell: pwsh
+        env:
+          AURAPIN_QT_PREFIX: ${{ env.Qt6_DIR }}
+          AURAPIN_MSVC_SETUP: 'C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat'
+        run: |
+          powershell -ExecutionPolicy Bypass -File .\scripts\build-release.ps1 -Reconfigure
+          .\dist\AuraPin-cli.exe --version
+
+  linux-cmake-preview:
+    name: Linux CMake Preview (Ubuntu 24.04)
+    if: github.event_name == 'workflow_dispatch' && inputs.run_linux_preview == true
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Qt 6 and build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            cmake \
+            ninja-build \
+            build-essential \
+            extra-cmake-modules \
+            qt6-base-dev \
+            qt6-svg-dev \
+            qt6-tools-dev
+
+      - name: Configure and build (CMake)
+        run: |
+          cmake -S . -B build-linux -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DDISABLE_UPDATE_CHECKER=ON \
+            -DENABLE_IMGUR=OFF
+          cmake --build build-linux --parallel

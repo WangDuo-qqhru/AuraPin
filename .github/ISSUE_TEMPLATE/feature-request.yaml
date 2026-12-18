@@ -1,20 +1,38 @@
-name: Feature Request
-description: Got an idea for a feature that can make Flameshot even better? Propose your suggestion here!
-labels: ["Enhancement"]
+name: 功能建议 / Feature Request
+description: 有新的交互点子、UI 优化或 Linux 移植建议？欢迎提出 / Propose an enhancement or new feature for AuraPin.
+labels: ["enhancement"]
 body:
-- type: markdown
-  attributes:
-    value: |
-      1. Please write in English, this is the language all maintainers can speak and write.
-      2. Please only use this form to submit feature request and **not** bugs or questions.
-      3. Please take a moment to check that your feature hasn't already been suggested.
-      4. One picture worth a thousand words. If you think you can convey the message better by a drawing or pictrure, consider adding one.
-- type: textarea
-  id: description
-  attributes:
-    label: Feature Description
-    placeholder: |
-      I think it would be great if ...
-  validations:
-    required: true
+  - type: markdown
+    attributes:
+      value: |
+        请仅使用本模板提交新功能或体验改进建议（Bug 请改用 Bug 反馈模板）。
+        Please use this template for new features or UX improvements only.
 
+  - type: dropdown
+    id: target-platform
+    attributes:
+      label: 目标平台 / Target Platform
+      multiple: true
+      options:
+        - Windows 10 / 11
+        - Linux (X11 / Wayland)
+        - 跨平台通用 / Cross-platform
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 使用场景或痛点 / Use Case & Motivation
+      description: 为什么需要这个功能？目前的操作流程遇到了什么不便？
+      placeholder: "例如：在日常截长图或贴图时，我希望能够..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: 期望实现方式 / Proposed Solution
+      description: 如果有参考截图或交互设想，可以直接拖入或简要描述。
+    validations:
+      required: false
