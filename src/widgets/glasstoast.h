@@ -38,6 +38,7 @@ private:
     QString m_text;
     Level m_level{ Level::Success };
     QTimer m_holdTimer;
+    QTimer m_destroyTimer;
     QPropertyAnimation* m_fadeAnim{ nullptr };
     bool m_fadingOut{ false };
 };

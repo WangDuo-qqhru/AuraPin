@@ -16,10 +16,18 @@
 RapidOcrEngine::RapidOcrEngine(QObject* parent)
   : QObject(parent)
   , m_timeoutTimer(new QTimer(this))
+  , m_idleShutdownTimer(new QTimer(this))
 {
     m_timeoutTimer->setSingleShot(true);
     m_timeoutTimer->setInterval(20000);
     connect(m_timeoutTimer, &QTimer::timeout, this, &RapidOcrEngine::onTimeout);
+
+    m_idleShutdownTimer->setSingleShot(true);
+    m_idleShutdownTimer->setInterval(m_idleTimeoutMs);
+    connect(m_idleShutdownTimer,
+            &QTimer::timeout,
+            this,
+            &RapidOcrEngine::onIdleTimeout);
 }
 
 RapidOcrEngine::~RapidOcrEngine()
@@ -99,16 +107,63 @@ OcrLanguageProfile RapidOcrEngine::findProfile(const QString& profileName) const
     return list.first();
 }
 
+void RapidOcrEngine::setIdleTimeoutMs(int ms)
+{
+    m_idleTimeoutMs = ms;
+    if (m_idleTimeoutMs <= 0) {
+        m_idleShutdownTimer->stop();
+        return;
+    }
+    if (m_queue.isEmpty() && isProcessRunning()) {
+        m_idleShutdownTimer->start(m_idleTimeoutMs);
+    }
+}
+
+int RapidOcrEngine::idleTimeoutMs() const
+{
+    return m_idleTimeoutMs;
+}
+
+bool RapidOcrEngine::isProcessRunning() const
+{
+    return m_proc && m_proc->state() != QProcess::NotRunning;
+}
+
+void RapidOcrEngine::releaseIdleProcessNow()
+{
+    if (!m_queue.isEmpty()) {
+        return;
+    }
+    m_idleShutdownTimer->stop();
+    if (isProcessRunning() || m_proc) {
+        stopProcess();
+        emit idleStopped();
+    }
+}
+
+void RapidOcrEngine::scheduleIdleShutdownIfNeeded()
+{
+    if (m_idleTimeoutMs > 0 && m_queue.isEmpty() && isProcessRunning()) {
+        m_idleShutdownTimer->start(m_idleTimeoutMs);
+    }
+}
+
 void RapidOcrEngine::stopProcess()
 {
     m_timeoutTimer->stop();
+    m_idleShutdownTimer->stop();
     m_procReady = false;
     m_stdoutBuffer.clear();
+    m_stdoutBuffer.squeeze();
     if (m_proc) {
         m_proc->disconnect(this);
         if (m_proc->state() != QProcess::NotRunning) {
-            m_proc->kill();
-            m_proc->waitForFinished(1500);
+            // 先关闭写入管道给子进程短暂优雅退出窗口，再兜底终止
+            m_proc->closeWriteChannel();
+            if (!m_proc->waitForFinished(400)) {
+                m_proc->kill();
+                m_proc->waitForFinished(1200);
+            }
         }
         m_proc->deleteLater();
         m_proc = nullptr;
@@ -157,6 +212,7 @@ void RapidOcrEngine::ensureProcessStarted(const QString& profileName)
 quint64 RapidOcrEngine::recognize(const QImage& image,
                                   const QString& profileName)
 {
+    m_idleShutdownTimer->stop();
     const quint64 reqId = m_nextRequestId++;
     if (image.isNull()) {
         OcrResult err;
@@ -211,6 +267,7 @@ void RapidOcrEngine::startHeadRequest()
         }
         return;
     }
+    m_idleShutdownTimer->stop();
     PendingRequest& head = m_queue.head();
     head.started = true;
     ensureProcessStarted(head.profileName);
@@ -263,6 +320,8 @@ void RapidOcrEngine::onReadyReadStdout()
             }
             if (!m_queue.isEmpty()) {
                 startHeadRequest();
+            } else {
+                scheduleIdleShutdownIfNeeded();
             }
         }
     }
@@ -290,7 +349,14 @@ void RapidOcrEngine::onProcessError(QProcess::ProcessError)
 void RapidOcrEngine::onProcessFinished(int exitCode, QProcess::ExitStatus)
 {
     m_procReady = false;
+    m_idleShutdownTimer->stop();
     if (m_queue.isEmpty()) {
+        if (m_proc) {
+            m_proc->deleteLater();
+            m_proc = nullptr;
+        }
+        m_stdoutBuffer.clear();
+        m_stdoutBuffer.squeeze();
         return;
     }
     m_timeoutTimer->stop();
@@ -321,5 +387,16 @@ void RapidOcrEngine::onTimeout()
     emit finished(failedReq.id, res);
     if (self && !m_queue.isEmpty()) {
         startHeadRequest();
+    }
+}
+
+void RapidOcrEngine::onIdleTimeout()
+{
+    if (!m_queue.isEmpty()) {
+        return;
+    }
+    if (isProcessRunning() || m_proc) {
+        stopProcess();
+        emit idleStopped();
     }
 }

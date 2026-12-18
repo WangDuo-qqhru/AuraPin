@@ -507,9 +507,19 @@ void SmartRegionDetector::captureDesktopWindows()
 void SmartRegionDetector::setScreenshot(const QPixmap& pixmap,
                                         const QPoint& widgetGlobalTopLeft)
 {
+    const qreal dpr =
+      pixmap.devicePixelRatio() > 0.0 ? pixmap.devicePixelRatio() : 1.0;
+    setScreenshotImage(
+      ensureRgb32(pixmap.toImage()), dpr, widgetGlobalTopLeft);
+}
+
+void SmartRegionDetector::setScreenshotImage(const QImage& rgb32Image,
+                                             qreal dpr,
+                                             const QPoint& widgetGlobalTopLeft)
+{
     m_widgetTopLeft = widgetGlobalTopLeft;
-    m_dpr = pixmap.devicePixelRatio() > 0.0 ? pixmap.devicePixelRatio() : 1.0;
-    m_image = ensureRgb32(pixmap.toImage());
+    m_dpr = dpr > 0.0 ? dpr : 1.0;
+    m_image = ensureRgb32(rgb32Image);
 
     const QRect boundsLogical(0,
                               0,

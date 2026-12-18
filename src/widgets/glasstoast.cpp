@@ -23,6 +23,18 @@ QPointer<GlassToast>& toastSingleton()
     static QPointer<GlassToast> s_toast;
     return s_toast;
 }
+
+bool& glassToastEnabledCache()
+{
+    static bool s_enabled = true;
+    return s_enabled;
+}
+
+bool& glassToastCacheLoaded()
+{
+    static bool s_loaded = false;
+    return s_loaded;
+}
 } // namespace
 
 GlassToast::GlassToast(QWidget* parent)
@@ -39,6 +51,7 @@ GlassToast::GlassToast(QWidget* parent)
     connect(&m_holdTimer, &QTimer::timeout, this, [this]() {
         if (!m_fadeAnim) {
             hide();
+            m_destroyTimer.start(8000);
             return;
         }
         m_fadingOut = true;
@@ -49,27 +62,42 @@ GlassToast::GlassToast(QWidget* parent)
         m_fadeAnim->start();
     });
 
+    m_destroyTimer.setSingleShot(true);
+    connect(&m_destroyTimer, &QTimer::timeout, this, [this]() {
+        if (!isVisible()) {
+            deleteLater();
+        }
+    });
+
     m_fadeAnim = new QPropertyAnimation(this, "windowOpacity", this);
     m_fadeAnim->setEasingCurve(QEasingCurve::OutCubic);
     connect(m_fadeAnim, &QPropertyAnimation::finished, this, [this]() {
         if (m_fadingOut) {
             m_fadingOut = false;
             hide();
+            // 淡出后 8 秒无新提示则释放原生 DWM 窗口句柄
+            m_destroyTimer.start(8000);
         }
     });
 }
 
 bool GlassToast::isEnabled()
 {
-    QSettings s(LiquidGlass::uiConfigFilePath(), QSettings::IniFormat);
-    s.beginGroup(QStringLiteral("UI"));
-    const bool enabled = s.value(QStringLiteral("glassToast"), true).toBool();
-    s.endGroup();
-    return enabled;
+    if (!glassToastCacheLoaded()) {
+        QSettings s(LiquidGlass::uiConfigFilePath(), QSettings::IniFormat);
+        s.beginGroup(QStringLiteral("UI"));
+        glassToastEnabledCache() =
+          s.value(QStringLiteral("glassToast"), true).toBool();
+        s.endGroup();
+        glassToastCacheLoaded() = true;
+    }
+    return glassToastEnabledCache();
 }
 
 void GlassToast::setEnabled(bool enabled)
 {
+    glassToastEnabledCache() = enabled;
+    glassToastCacheLoaded() = true;
     QSettings s(LiquidGlass::uiConfigFilePath(), QSettings::IniFormat);
     s.beginGroup(QStringLiteral("UI"));
     s.setValue(QStringLiteral("glassToast"), enabled);
@@ -109,6 +137,7 @@ void GlassToast::present(const QString& text, Level level, int durationMs)
     resize(w, h);
     positionOnActiveScreen();
 
+    m_destroyTimer.stop();
     m_holdTimer.stop();
     m_fadeAnim->stop();
 

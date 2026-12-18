@@ -19,6 +19,7 @@ class QDBusConnection;
 class TrayIcon;
 class CaptureWidget;
 class RapidOcrEngine;
+class QTimer;
 
 #if !defined(DISABLE_UPDATE_CHECKER)
 class QNetworkAccessManager;
@@ -46,6 +47,10 @@ public:
     static bool isThisInstanceHostingWidgets();
     static bool isOcrDirectCopy();
     static void setOcrDirectCopy(bool enabled);
+    static void scheduleIdleTrim(int delayMs = 3000);
+
+    bool isOcrEngineRunning() const;
+    void trimMemoryNow();
 
     void sendTrayNotification(
       const QString& text,
@@ -100,6 +105,7 @@ private:
     void initTrayIcon();
     void enableTrayIcon(bool enable);
     RapidOcrEngine* ensureOcrEngine();
+    void performIdleTrim();
 
 #if !(defined(Q_OS_MACOS) || defined(Q_OS_WIN))
     static QDBusMessage createMethodCall(const QString& method);
@@ -113,6 +119,7 @@ private:
     QList<QWidget*> m_widgets;
     TrayIcon* m_trayIcon;
     RapidOcrEngine* m_ocrEngine{ nullptr };
+    QTimer* m_idleTrimTimer{ nullptr };
     int m_pendingSilentOcr{ 0 };
     QPointer<QWidget> m_activeLongCapture;
     QPointer<QWidget> m_activeRecorder;

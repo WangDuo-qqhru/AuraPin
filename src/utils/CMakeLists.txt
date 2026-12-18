@@ -31,6 +31,8 @@ target_sources(
           shortcutmatcher.cpp
           liquidglasstheme.h
           liquidglasstheme.cpp
+          memorytrimmer.h
+          memorytrimmer.cpp
           strfparse.cpp
 )
 

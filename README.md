@@ -18,6 +18,7 @@
 - **多类型桌面悬浮贴图 (`Ctrl+2` / `Ctrl+T`)**：自动识别剪贴板 **图像 / 颜色卡片（色值互转）/ 文件卡片（支持拖出）/ 文本便签** 并置顶显示，支持滚轮缩放实时百分比胶囊、透明度调节、90° 旋转、鼠标穿透与一键恢复、双击快速关闭。
 - **全套本地离线工具引擎**：内嵌 **RapidOCR-json (PP-OCRv4 ONNX)**（`Shift+C`，双栏对照或静默直接复制）、**滚动长截图**（`L`，自动滚轮与粘性栏去重）、**局部录屏 MP4 / GIF**（`G`，内嵌便携 FFmpeg 9.1，`WDA_EXCLUDEFROMCAPTURE` 免疫自绘框拍入）、**截图美化导出**（`B`，极光渐变/圆角/立体阴影）与 **延迟截图**（`3s / 5s / 10s` 环形倒计时浮窗）。
 - **全量快捷键自定义 & Windows 系统集成**：支持自定义全局系统热键与 50+ 软件内快捷键（分作用域自动防冲突、搜索与一键重置），支持直接在设置页解除 Windows 对 `PrintScreen` 键的强占，并可选注册为系统 `ms-screenclip` 默认截图应用。
+- **2.0 后台低内存与零轮询架构**：全配置与 UI 状态常驻内存缓存消除常态磁盘探测、`RapidOCR-json` 闲置 60 秒自动退出释放数百 MB ONNX 内存、全进程无任何周期性后台轮询，截图/设置关闭后按需整理堆与工作集（设置页支持查看实时内存与一键释放）。
 
 ---
 
@@ -54,7 +55,7 @@
 
 ## 与原版 Flameshot 的同异
 
-| 维度 | 原版 Flameshot | AuraPin v1.2.0 |
+| 维度 | 原版 Flameshot | AuraPin v2.0.0 |
 | --- | --- | --- |
 | **底层基因** | C++ / Qt 6 / GPLv3 / 工具对象撤销栈 / 单实例托盘 | 完整保留 Flameshot 核心标注工具、8 手柄微调、撤销重做、对象图层编辑与 CLI |
 | **选区识别** | 仅手动拖选矩形 | **Win32 + UIA + 视觉射线智能吸附**、`Tab`/滚轮切层、`F` 自适应、悬停态一键截取 |
@@ -62,7 +63,7 @@
 | **效率扩展引擎** | 无 | **本地离线 RapidOCR** + **滚动长截图** + **MP4/GIF 录屏** + **美化导出** + **延迟截图** |
 | **UI 与首次体验** | 传统原生控件 + 紫色外观；安装启动直接进托盘无引导 | **4 套整体液态玻璃 / 赛博主题** + Win11 DWM Acrylic + **4 步首次启动前端引导界面** |
 | **快捷键与系统集成** | Windows 易受 `Shift+数字` 失效影响；系统热键较少且设置分散 | **全量 50+ 快捷键自定义与防冲突检测**（修复 Windows 符号键），集成 `PrtSc` 解除与 `ms-screenclip` 注册 |
-| **联网与精简** | 含在线 Imgur 上传、更新检查等跨平台选项 | **专注 Windows 10/11 (x64) 100% 本地离线零广告**，移除冗余联网入口 |
+| **联网与后台开销** | 含在线 Imgur 上传、更新检查；无本地配置热缓存与工作集按需裁剪 | **100% 本地离线零代理/更新网络初始化**，全配置内存缓存、OCR 空闲自动释放、无轮询按需工作集治理 |
 
 ---
 
@@ -141,9 +142,9 @@ E:\code\flameshot-custom\
 │   ├── ocr/                    # RapidOCR-json 进程封装、排版与双栏对比界面
 │   ├── recording/              # FFmpeg gdigrab MP4 / GIF 录制引擎与 HUD
 │   ├── tools/pin/              # 图像、颜色、文件、文本贴图浮窗管理
-│   ├── utils/                  # SmartRegionDetector、LiquidGlassTheme、ShortcutMatcher、WinIntegration
+│   ├── utils/                  # SmartRegionDetector、LiquidGlassTheme、MemoryTrimmer、ShortcutMatcher、WinIntegration
 │   └── widgets/                # CaptureWidget、WelcomeGuideDialog、GlassToast、DelayCountdownWidget 等
-└── tests/                      # 覆盖核心引擎的 9 组 Qt Test 单元测试套件
+└── tests/                      # 覆盖核心引擎与内存治理的 10 组 Qt Test 单元测试套件
 ```
 
 ---
@@ -157,6 +158,7 @@ E:\code\flameshot-custom\
 
 | 版本 | 发布日期 | 核心变更摘要 | 安装包产物 |
 | --- | --- | --- | --- |
+| **v2.0.0** | 2026-12-18 | **后台低内存与低系统调用架构重构**：`MemoryTrimmer` 按需工作集治理、`RapidOCR` 60s 空闲自动休眠、`ConfigHandler` 全链路内存缓存、`GlassToast` 延迟释放句柄、共享 RGB32 与长截图 GDI DIB 复用、设置页实时内存与一键释放 | `release/AuraPin-Setup-2.0.0.exe` |
 | **v1.2.0** | 2026-12-18 | 新增 4 步首次启动液态玻璃引导界面 (`WelcomeGuideDialog`)；迁入 Windows PrtSc 占用解除与 `ms-screenclip` 注册；统一截图快捷键匹配修复 `Shift+2..8` 与悬停 `Ctrl+Q`；完善 README 全功能清单 | `release/AuraPin-Setup-1.2.0.exe` |
 | **v1.1.0** | 2026-12-18 | 新增液态玻璃 `GlassToast`、贴图缩放百分比胶囊与双击关闭、`3s/5s/10s` 延迟截图倒计时、截图美化导出 (`B`)、版本管理与全项目审查优化 | `release/AuraPin-Setup-1.1.0.exe` |
 | **v1.0.0** | 2026-12-18 | 首个 AuraPin 正式基线：智能吸附截图、多类型贴图、本地离线 RapidOCR、滚动长截图、MP4/GIF 录屏、整体液态玻璃 4 主题、全量快捷键自定义 | `release/AuraPin-Setup-1.0.0.exe` |
@@ -175,14 +177,14 @@ E:\code\flameshot-custom\
 ### 常用命令（PowerShell）
 
 ```powershell
-# 1. 运行全部 9 组单元测试
+# 1. 运行全部 10 组单元测试
 powershell -ExecutionPolicy Bypass -File E:\code\flameshot-custom\scripts\run-tests.ps1
 
 # 2. 编译 Release 并打包绿色目录 dist/ 与单文件安装程序 release/AuraPin-Setup-<ver>.exe
 powershell -ExecutionPolicy Bypass -File E:\code\flameshot-custom\scripts\build-installer.ps1 -Reconfigure
 
 # 3. 功能更新时升级版本号并保留旧版本（自动更新 VERSION、跑单测、重打包、汇总 SHA256SUMS.txt，可选提交与打 Tag）
-powershell -ExecutionPolicy Bypass -File E:\code\flameshot-custom\scripts\release.ps1 -Version 1.2.0 -Commit -Tag
+powershell -ExecutionPolicy Bypass -File E:\code\flameshot-custom\scripts\release.ps1 -Version 2.0.0 -Commit -Tag
 
 # 4. 调试或重看首次启动引导向导
 E:\code\flameshot-custom\dist\AuraPin.exe --welcome

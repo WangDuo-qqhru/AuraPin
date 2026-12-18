@@ -67,6 +67,7 @@ public:
     explicit ConfigHandler();
 
     static ConfigHandler* getInstance();
+    static void invalidateCache();
 
     // Definitions of getters and setters for config options
     // Some special cases are implemented regularly, without the macro
@@ -209,8 +210,6 @@ signals:
     void fileChanged() const;
 
 private:
-    mutable QSettings m_settings;
-
     static bool m_hasError, m_errorCheckPending, m_skipNextErrorCheck;
     static QSharedPointer<QFileSystemWatcher> m_configWatcher;
 

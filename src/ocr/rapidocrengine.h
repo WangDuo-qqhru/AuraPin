@@ -27,14 +27,21 @@ public:
     // Async recognition; emits finished(requestId, result)
     quint64 recognize(const QImage& image, const QString& profileName);
 
+    void setIdleTimeoutMs(int ms);
+    int idleTimeoutMs() const;
+    bool isProcessRunning() const;
+    void releaseIdleProcessNow();
+
 signals:
     void finished(quint64 requestId, const OcrResult& result);
+    void idleStopped();
 
 private slots:
     void onReadyReadStdout();
     void onProcessError(QProcess::ProcessError error);
     void onProcessFinished(int exitCode, QProcess::ExitStatus exitStatus);
     void onTimeout();
+    void onIdleTimeout();
 
 private:
     struct PendingRequest
@@ -50,10 +57,13 @@ private:
     void stopProcess();
     void startHeadRequest();
     void flushPendingRequest();
+    void scheduleIdleShutdownIfNeeded();
     OcrLanguageProfile findProfile(const QString& profileName) const;
 
     QProcess* m_proc{ nullptr };
     QTimer* m_timeoutTimer{ nullptr };
+    QTimer* m_idleShutdownTimer{ nullptr };
+    int m_idleTimeoutMs{ 60000 };
     QByteArray m_stdoutBuffer;
     bool m_procReady{ false };
     QString m_activeProfileName;

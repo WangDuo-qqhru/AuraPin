@@ -6,6 +6,7 @@
 
 #include <QImage>
 #include <QRect>
+#include <QSize>
 #include <QTimer>
 #include <QWidget>
 
@@ -52,6 +53,7 @@ private:
     void updatePreviewAndStatus();
     void stopAutoScroll(const QString& reasonText);
     QImage grabRegionPhysical();
+    void releaseCaptureGdiBuffer();
     void sendWheelScrollTick();
 
     QRect m_logicalRect;
@@ -80,4 +82,11 @@ private:
     QPoint m_dragOffset;
     bool m_userPositioned{ false };
     QString m_statusNotice;
+
+    // 复用长截图高频采样的内存 GDI DIB 缓冲（跨锁屏安全：每次临时 GetDC(nullptr)）
+    void* m_captureMemDc{ nullptr };
+    void* m_captureDib{ nullptr };
+    void* m_captureOldObj{ nullptr };
+    void* m_captureBits{ nullptr };
+    QSize m_captureDibSize;
 };

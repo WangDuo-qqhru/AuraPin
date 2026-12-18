@@ -19,6 +19,9 @@ public:
 
     // Provide screenshot image and CaptureWidget's global logical top-left
     void setScreenshot(const QPixmap& pixmap, const QPoint& widgetGlobalTopLeft);
+    void setScreenshotImage(const QImage& rgb32Image,
+                            qreal dpr,
+                            const QPoint& widgetGlobalTopLeft);
 
     // Detect candidate regions at widget-local logical position (ordered smallest -> largest)
     // Pure in-memory hit-test when forceVisualOnly == false.

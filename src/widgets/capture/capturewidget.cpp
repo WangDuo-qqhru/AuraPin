@@ -278,11 +278,16 @@ CaptureWidget::CaptureWidget(const CaptureRequest& req,
     initSelection(); // button handler must be initialized before
     initShortcuts(); // must be called after initSelection
 
-    // Initialize smart detector & frosted liquid glass backdrop
+    // Initialize smart detector & frosted liquid glass backdrop (share 1 RGB32 QImage)
     if (m_rawBaseScreenshot.isNull()) {
         m_rawBaseScreenshot = m_context.screenshot;
     }
-    m_smartDetector->setScreenshot(m_rawBaseScreenshot, pos());
+    const qreal rawDpr = m_rawBaseScreenshot.devicePixelRatio() > 0.0
+                           ? m_rawBaseScreenshot.devicePixelRatio()
+                           : 1.0;
+    const QImage sharedRawRgb32 =
+      m_rawBaseScreenshot.toImage().convertToFormat(QImage::Format_RGB32);
+    m_smartDetector->setScreenshotImage(sharedRawRgb32, rawDpr, pos());
     m_blurredBackdrop = LiquidGlass::createBlurredBackdrop(m_rawBaseScreenshot);
 
     // Modern overlay widgets (secondary property bar, side quick bar, F1 shortcut card)
@@ -366,8 +371,16 @@ CaptureWidget::CaptureWidget(const CaptureRequest& req,
 
     // init magnify (drawn directly inside CaptureWidget::paintEvent to prevent flicker)
     if (m_config.showMagnifier()) {
+        const QImage magRgb32 =
+          (m_context.screenshot.cacheKey() == m_rawBaseScreenshot.cacheKey())
+            ? sharedRawRgb32
+            : m_context.screenshot.toImage().convertToFormat(
+                QImage::Format_RGB32);
+        const qreal magDpr = m_context.screenshot.devicePixelRatio() > 0.0
+                               ? m_context.screenshot.devicePixelRatio()
+                               : 1.0;
         m_magnifier = new MagnifierWidget(
-          m_context.screenshot, m_uiColor, m_config.squareMagnifier(), this);
+          magRgb32, magDpr, m_uiColor, m_config.squareMagnifier(), this);
         m_magnifier->hide();
     }
 
@@ -473,6 +486,13 @@ CaptureWidget::~CaptureWidget()
     } else {
         emit Flameshot::instance()->captureFailed();
     }
+
+    // 显式释放截图大位图并调度守护进程整理空闲内存
+    m_rawBaseScreenshot = QPixmap();
+    m_blurredBackdrop = QPixmap();
+    m_context.screenshot = QPixmap();
+    m_context.origScreenshot = QPixmap();
+    FlameshotDaemon::scheduleIdleTrim(3000);
 }
 
 void CaptureWidget::initButtons()
@@ -868,7 +888,7 @@ void CaptureWidget::paintEvent(QPaintEvent* paintEvent)
                   selection.top() + (selection.height() - xybox.height()) / 2;
         }
 
-        QColor uicolor = ConfigHandler().uiColor();
+        QColor uicolor = m_uiColor;
         uicolor.setAlpha(200);
         painter.fillRect(
           x0, y0, xybox.width(), xybox.height(), QBrush(uicolor));
@@ -883,7 +903,7 @@ void CaptureWidget::paintEvent(QPaintEvent* paintEvent)
     }
 
     if (m_displayGrid) {
-        QColor uicolor = ConfigHandler().uiColor();
+        QColor uicolor = m_uiColor;
         uicolor.setAlpha(100);
         painter.setPen(uicolor);
         painter.setBrush(QBrush(uicolor));

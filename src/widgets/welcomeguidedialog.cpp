@@ -409,17 +409,40 @@ private:
 
 } // namespace
 
+namespace {
+bool& welcomeCompletedLoaded()
+{
+    static bool s_loaded = false;
+    return s_loaded;
+}
+
+bool& welcomeCompletedValue()
+{
+    static bool s_done = false;
+    return s_done;
+}
+} // namespace
+
 bool WelcomeGuideDialog::isCompleted()
 {
-    QSettings s(LiquidGlass::uiConfigFilePath(), QSettings::IniFormat);
-    s.beginGroup(QStringLiteral("Onboarding"));
-    const bool done = s.value(QStringLiteral("completed"), false).toBool();
-    s.endGroup();
-    return done;
+    if (!welcomeCompletedLoaded()) {
+        QSettings s(LiquidGlass::uiConfigFilePath(), QSettings::IniFormat);
+        s.beginGroup(QStringLiteral("Onboarding"));
+        welcomeCompletedValue() =
+          s.value(QStringLiteral("completed"), false).toBool();
+        s.endGroup();
+        welcomeCompletedLoaded() = true;
+    }
+    return welcomeCompletedValue();
 }
 
 void WelcomeGuideDialog::setCompleted(bool done)
 {
+    if (welcomeCompletedLoaded() && welcomeCompletedValue() == done) {
+        return;
+    }
+    welcomeCompletedValue() = done;
+    welcomeCompletedLoaded() = true;
     QSettings s(LiquidGlass::uiConfigFilePath(), QSettings::IniFormat);
     s.beginGroup(QStringLiteral("Onboarding"));
     s.setValue(QStringLiteral("completed"), done);

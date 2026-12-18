@@ -34,6 +34,12 @@ SelectionWidget::SelectionWidget(QColor c, QWidget* parent)
         emit geometrySettled();
     });
 
+    m_keyboardSettleTimer.setSingleShot(true);
+    connect(&m_keyboardSettleTimer,
+            &QTimer::timeout,
+            this,
+            &SelectionWidget::geometrySettled);
+
     int sideVal = 18;
     int handleSide = 9;
     const QRect areaRect(0, 0, sideVal, sideVal);
@@ -586,7 +592,6 @@ void SelectionWidget::updateCursor()
 
 void SelectionWidget::setGeometryByKeyboard(const QRect& r)
 {
-    static QTimer timer;
     QRect rectangle = r.intersected(parentWidget()->rect());
     if (rectangle.width() <= 0) {
         rectangle.setWidth(1);
@@ -595,10 +600,5 @@ void SelectionWidget::setGeometryByKeyboard(const QRect& r)
         rectangle.setHeight(1);
     }
     setGeometry(rectangle);
-    connect(&timer,
-            &QTimer::timeout,
-            this,
-            &SelectionWidget::geometrySettled,
-            Qt::UniqueConnection);
-    timer.start(400);
+    m_keyboardSettleTimer.start(400);
 }

@@ -192,7 +192,13 @@ public:
             return;
         }
         const int targetW = std::max(80, width() - 28);
-        QImage scaled = stitched.scaledToWidth(targetW, Qt::SmoothTransformation);
+        if (m_lastStitchedSize == stitched.size() && m_lastTargetWidth == targetW) {
+            return;
+        }
+        m_lastStitchedSize = stitched.size();
+        m_lastTargetWidth = targetW;
+
+        QImage scaled = stitched.scaledToWidth(targetW, Qt::FastTransformation);
         m_imgLabel->setPixmap(QPixmap::fromImage(scaled));
         m_imgLabel->setFixedSize(scaled.size());
         QScrollBar* sb = m_scroll->verticalScrollBar();
@@ -245,6 +251,8 @@ private:
     QLabel* m_header{ nullptr };
     QScrollArea* m_scroll{ nullptr };
     QLabel* m_imgLabel{ nullptr };
+    QSize m_lastStitchedSize;
+    int m_lastTargetWidth{ 0 };
 };
 
 } // namespace LongCaptureInternal
@@ -292,6 +300,7 @@ LongCaptureWidget::~LongCaptureWidget()
 {
     m_captureTimer.stop();
     m_autoScrollTimer.stop();
+    releaseCaptureGdiBuffer();
     delete m_frameOverlay;
     m_frameOverlay = nullptr;
     delete m_previewPanel;
@@ -456,6 +465,7 @@ void LongCaptureWidget::closeEvent(QCloseEvent* event)
 {
     m_captureTimer.stop();
     m_autoScrollTimer.stop();
+    releaseCaptureGdiBuffer();
     if (m_frameOverlay) {
         m_frameOverlay->hide();
     }
@@ -518,6 +528,27 @@ void LongCaptureWidget::mouseReleaseEvent(QMouseEvent* event)
     QWidget::mouseReleaseEvent(event);
 }
 
+void LongCaptureWidget::releaseCaptureGdiBuffer()
+{
+#ifdef Q_OS_WIN
+    if (m_captureMemDc && m_captureOldObj) {
+        SelectObject(static_cast<HDC>(m_captureMemDc),
+                     static_cast<HGDIOBJ>(m_captureOldObj));
+        m_captureOldObj = nullptr;
+    }
+    if (m_captureDib) {
+        DeleteObject(static_cast<HBITMAP>(m_captureDib));
+        m_captureDib = nullptr;
+    }
+    if (m_captureMemDc) {
+        DeleteDC(static_cast<HDC>(m_captureMemDc));
+        m_captureMemDc = nullptr;
+    }
+    m_captureBits = nullptr;
+    m_captureDibSize = QSize();
+#endif
+}
+
 QImage LongCaptureWidget::grabRegionPhysical()
 {
 #ifdef Q_OS_WIN
@@ -531,33 +562,45 @@ QImage LongCaptureWidget::grabRegionPhysical()
     if (!screenDc) {
         return {};
     }
-    HDC memDc = CreateCompatibleDC(screenDc);
-    if (!memDc) {
-        ReleaseDC(nullptr, screenDc);
-        return {};
-    }
 
-    BITMAPINFO bmi{};
-    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    bmi.bmiHeader.biWidth = w;
-    bmi.bmiHeader.biHeight = -h; // top-down DIB
-    bmi.bmiHeader.biPlanes = 1;
-    bmi.bmiHeader.biBitCount = 32;
-    bmi.bmiHeader.biCompression = BI_RGB;
+    if (m_captureDibSize != QSize(w, h) || !m_captureMemDc || !m_captureDib ||
+        !m_captureBits) {
+        releaseCaptureGdiBuffer();
 
-    void* bits = nullptr;
-    HBITMAP dib = CreateDIBSection(screenDc, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
-    if (!dib || !bits) {
-        if (dib) {
-            DeleteObject(dib);
+        HDC memDc = CreateCompatibleDC(screenDc);
+        if (!memDc) {
+            ReleaseDC(nullptr, screenDc);
+            return {};
         }
-        DeleteDC(memDc);
-        ReleaseDC(nullptr, screenDc);
-        return {};
+
+        BITMAPINFO bmi{};
+        bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bmi.bmiHeader.biWidth = w;
+        bmi.bmiHeader.biHeight = -h; // top-down DIB
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
+
+        void* bits = nullptr;
+        HBITMAP dib =
+          CreateDIBSection(screenDc, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+        if (!dib || !bits) {
+            if (dib) {
+                DeleteObject(dib);
+            }
+            DeleteDC(memDc);
+            ReleaseDC(nullptr, screenDc);
+            return {};
+        }
+
+        m_captureOldObj = SelectObject(memDc, dib);
+        m_captureMemDc = memDc;
+        m_captureDib = dib;
+        m_captureBits = bits;
+        m_captureDibSize = QSize(w, h);
     }
 
-    HGDIOBJ oldObj = SelectObject(memDc, dib);
-    const BOOL ok = BitBlt(memDc,
+    const BOOL ok = BitBlt(static_cast<HDC>(m_captureMemDc),
                            0,
                            0,
                            w,
@@ -566,17 +609,17 @@ QImage LongCaptureWidget::grabRegionPhysical()
                            m_physicalRect.left(),
                            m_physicalRect.top(),
                            SRCCOPY | CAPTUREBLT);
+    ReleaseDC(nullptr, screenDc);
 
-    QImage out;
-    if (ok) {
-        out = QImage(w, h, QImage::Format_RGB32);
-        std::memcpy(out.bits(), bits, static_cast<size_t>(w) * h * 4);
+    if (!ok) {
+        releaseCaptureGdiBuffer();
+        return {};
     }
 
-    SelectObject(memDc, oldObj);
-    DeleteObject(dib);
-    DeleteDC(memDc);
-    ReleaseDC(nullptr, screenDc);
+    QImage out(w, h, QImage::Format_RGB32);
+    if (!out.isNull()) {
+        std::memcpy(out.bits(), m_captureBits, static_cast<size_t>(w) * h * 4);
+    }
     return out;
 #else
     return {};

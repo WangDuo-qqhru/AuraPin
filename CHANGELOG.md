@@ -3,6 +3,19 @@
 本项目遵循 [语义化版本 (SemVer)](https://semver.org/lang/zh-CN/) 与 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 规范。
 **版本保留策略**：每次功能更新均递增版本号，并在 `release/` 目录与 Git Tag 中完整保留历代历史版本安装包。
 
+## [2.0.0] - 2026-12-18
+
+### 架构升级与性能优化 (Performance & Architecture)
+- **按需低内存治理与空闲工作集归还 (`MemoryTrimmer`)**：新增统一内存治理模块，启动期将 `QPixmapCache` 上限从 10 MB 收紧至 4 MB；并在冷启动 5 秒后、截图/设置/长截图/录屏/美化窗口全部退出以及 OCR 引擎休眠后，自动通过 3 秒防抖 + 15 秒冷却按需执行 `QPixmapCache::clear()` + CRT `_heapmin()` + Win32 `SetProcessWorkingSetSizeEx`（无周期性后台轮询定时器）。
+- **RapidOCR 子进程空闲自动回收 (`RapidOcrEngine`)**：OCR 识别队列清空后启动 60 秒单次空闲计时器，到期自动关闭管道并释放 `RapidOCR-json.exe`（PP-OCRv4 ONNX 运行时可释放约 150~350 MB 后台常驻内存），触发 `idleStopped()` 联动内存整理；支持通过「立即清理空闲内存」即刻休眠。
+- **全链路配置内存缓存（零常态磁盘 syscall）**：重构 `ConfigHandler` 为进程内线程安全共享 `SharedConfigStore`（缓存配置文件路径、底层 `QSettings` 实例、`keyCache` 与 `allKeys`），移除高频路径中的重复文件探测与临时 `.aurapin_write_test` 写入，修复外部变更 watcher 绑定在临时实例上的老问题；同步为 `GlassToast`、`GlobalShortcutFilter`、`WelcomeGuideDialog`、`PinWidget` 与静默 OCR 开关建立内存读缓存。
+- **浮窗句柄与离线启动精简**：`GlassToast` 淡出隐藏 8 秒无新消息后自动 `deleteLater()` 释放 Win11 DWM `HWND`；离线版本启动不再初始化 `QNetworkProxyFactory` 系统网络代理栈；CMake 默认开启 `DISABLE_UPDATE_CHECKER` 并停止在 Windows 拉取已废弃的 `QHotkey`。
+- **峰值内存与 GDI 系统调用削减**：`CaptureWidget` 对底图仅做一次 `Format_RGB32` 转换，共享给 `SmartRegionDetector` 与 `MagnifierWidget`（移除冗余 `QPixmap m_screenshot` 成员），消除 `paintEvent` 中的 `ConfigHandler()` 临时构造并在析构时释放大位图；`LongCaptureWidget` 复用内存 `HDC + HBITMAP` DIBSection 并采用节流 `Qt::FastTransformation` 预览，大幅降低滚动截图期间 GDI 对象反复创建/销毁开销；修复 `SelectionWidget::setGeometryByKeyboard` 函数内 `static QTimer` 生命周期隐患。
+
+### 新增界面控制与测试 (Added)
+- **偏好设置实时内存状态与一键释放**：在「偏好设置 -> 快捷键与系统」底部新增当前进程物理内存占用与 OCR 子进程休眠/运行状态展示（静态打开或点击刷新，零后台轮询），支持点击「立即清理空闲内存」即时释放。
+- **新增第 10 组单元测试 (`TestMemoryAndCache`)**：覆盖 `QPixmapCache` 启动上限、15 秒防抖裁剪冷却、共享 RGB32 零 detach 检测以及 `RapidOcrEngine` 空闲超时自动释放。
+
 ## [1.2.0] - 2026-12-18
 
 ### 新增特性 (Added)

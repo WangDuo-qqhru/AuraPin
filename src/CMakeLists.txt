@@ -272,11 +272,11 @@ if (WIN32)
 
     target_link_libraries(
             flameshot
-            qhotkey
             advapi32
             dwmapi
             ole32
             oleaut32
+            psapi
             user32
             gdi32
     )

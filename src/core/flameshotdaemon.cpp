@@ -11,6 +11,7 @@
 #include "utils/abstractlogger.h"
 #include "utils/confighandler.h"
 #include "utils/globalvalues.h"
+#include "utils/memorytrimmer.h"
 #include "utils/screenshotsaver.h"
 #include "widgets/capture/capturewidget.h"
 #include "widgets/glasstoast.h"
@@ -26,6 +27,7 @@
 #include <QRect>
 #include <QSettings>
 #include <QSharedPointer>
+#include <QTimer>
 
 #if !(defined(Q_OS_MACOS) || defined(Q_OS_WIN))
 #include <QDBusConnection>
@@ -73,8 +75,24 @@ void readPin(QDataStream& stream, QPixmap& pixmap, QRect& geometry)
 
 QString ocrConfigFilePath()
 {
-    const QFileInfo cfgInfo(ConfigHandler().configFilePath());
-    return cfgInfo.dir().filePath(QStringLiteral("ocr-config.ini"));
+    static QString s_cachedOcrCfg;
+    if (s_cachedOcrCfg.isEmpty()) {
+        const QFileInfo cfgInfo(ConfigHandler().configFilePath());
+        s_cachedOcrCfg = cfgInfo.dir().filePath(QStringLiteral("ocr-config.ini"));
+    }
+    return s_cachedOcrCfg;
+}
+
+bool& ocrDirectCopyCacheLoaded()
+{
+    static bool s_loaded = false;
+    return s_loaded;
+}
+
+bool& ocrDirectCopyCacheValue()
+{
+    static bool s_val = false;
+    return s_val;
 }
 }
 
@@ -133,6 +151,13 @@ FlameshotDaemon::FlameshotDaemon()
                 m_persist = !config.autoCloseIdleDaemon();
             });
 
+    m_idleTrimTimer = new QTimer(this);
+    m_idleTrimTimer->setSingleShot(true);
+    connect(m_idleTrimTimer,
+            &QTimer::timeout,
+            this,
+            &FlameshotDaemon::performIdleTrim);
+
 #if !defined(DISABLE_UPDATE_CHECKER)
     if (ConfigHandler().checkForUpdates()) {
         getLatestAvailableVersion();
@@ -147,6 +172,8 @@ void FlameshotDaemon::start()
         // Tray icon needs FlameshotDaemon::instance() to be non-null
         m_instance->initTrayIcon();
         qApp->setQuitOnLastWindowClosed(false);
+        // 冷启动 5 秒后整理一次空闲页，保持低内存常驻
+        scheduleIdleTrim(5000);
     }
 }
 
@@ -272,17 +299,67 @@ void FlameshotDaemon::openBeautify(const QPixmap& capture)
 
 bool FlameshotDaemon::isOcrDirectCopy()
 {
-    QSettings s(ocrConfigFilePath(), QSettings::IniFormat);
-    s.beginGroup(QStringLiteral("OCR"));
-    return s.value(QStringLiteral("directCopy"), false).toBool();
+    if (!ocrDirectCopyCacheLoaded()) {
+        QSettings s(ocrConfigFilePath(), QSettings::IniFormat);
+        s.beginGroup(QStringLiteral("OCR"));
+        ocrDirectCopyCacheValue() =
+          s.value(QStringLiteral("directCopy"), false).toBool();
+        s.endGroup();
+        ocrDirectCopyCacheLoaded() = true;
+    }
+    return ocrDirectCopyCacheValue();
 }
 
 void FlameshotDaemon::setOcrDirectCopy(bool enabled)
 {
+    ocrDirectCopyCacheValue() = enabled;
+    ocrDirectCopyCacheLoaded() = true;
     QSettings s(ocrConfigFilePath(), QSettings::IniFormat);
     s.beginGroup(QStringLiteral("OCR"));
     s.setValue(QStringLiteral("directCopy"), enabled);
     s.endGroup();
+}
+
+void FlameshotDaemon::scheduleIdleTrim(int delayMs)
+{
+    if (!m_instance || !m_instance->m_idleTrimTimer) {
+        return;
+    }
+    m_instance->m_idleTrimTimer->start(std::max(250, delayMs));
+}
+
+bool FlameshotDaemon::isOcrEngineRunning() const
+{
+    return m_ocrEngine && m_ocrEngine->isProcessRunning();
+}
+
+void FlameshotDaemon::trimMemoryNow()
+{
+    if (m_idleTrimTimer) {
+        m_idleTrimTimer->stop();
+    }
+    if (m_ocrEngine) {
+        m_ocrEngine->releaseIdleProcessNow();
+    }
+    MemoryTrimmer::trimProcessMemory(true);
+}
+
+void FlameshotDaemon::performIdleTrim()
+{
+    if (m_pendingSilentOcr > 0 || !m_widgets.isEmpty()) {
+        return;
+    }
+    // 确认无任何可见交互窗口（如设置页、引导页、长截图、录屏、CaptureWidget）
+    for (QWidget* w : QApplication::topLevelWidgets()) {
+        if (!w || !w->isVisible()) {
+            continue;
+        }
+        if (w->inherits("GlassToast")) {
+            continue;
+        }
+        return;
+    }
+    MemoryTrimmer::trimProcessMemory(false);
 }
 
 void FlameshotDaemon::copyToClipboard(const QPixmap& capture)
@@ -450,6 +527,10 @@ RapidOcrEngine* FlameshotDaemon::ensureOcrEngine()
 {
     if (!m_ocrEngine) {
         m_ocrEngine = new RapidOcrEngine(this);
+        connect(m_ocrEngine,
+                &RapidOcrEngine::idleStopped,
+                this,
+                []() { FlameshotDaemon::scheduleIdleTrim(1000); });
     }
     return m_ocrEngine;
 }
@@ -489,11 +570,8 @@ void FlameshotDaemon::startOcr(const QPixmap& capture)
             s.setValue(QStringLiteral("layoutMode"), static_cast<int>(m));
             s.endGroup();
         });
-        connect(dlg, &OcrResultDialog::directCopyChanged, this, [cfgPath](bool on) {
-            QSettings s(cfgPath, QSettings::IniFormat);
-            s.beginGroup(QStringLiteral("OCR"));
-            s.setValue(QStringLiteral("directCopy"), on);
-            s.endGroup();
+        connect(dlg, &OcrResultDialog::directCopyChanged, this, [](bool on) {
+            FlameshotDaemon::setOcrDirectCopy(on);
         });
         connect(dlg, &OcrResultDialog::languageChanged, this, [cfgPath](const QString& lang) {
             QSettings s(cfgPath, QSettings::IniFormat);
@@ -566,6 +644,9 @@ void FlameshotDaemon::attachWidget(QWidget* widget)
     m_widgets.append(widget);
     connect(widget, &QObject::destroyed, this, [=, this]() {
         m_widgets.removeOne(widget);
+        if (m_widgets.isEmpty()) {
+            scheduleIdleTrim(3000);
+        }
         quitIfIdle();
     });
 

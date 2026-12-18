@@ -303,6 +303,39 @@ $bfArgs = @(
 & cl.exe @bfArgs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+# 10. TestMemoryAndCache
+Write-Host '==> Building test_memory_and_cache.exe...'
+& "$QtPrefix\bin\moc.exe" (Join-Path $RepoRoot 'tests\test_memory_and_cache.cpp') -o (Join-Path $TestBuildDir 'test_memory_and_cache.moc')
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+& "$QtPrefix\bin\moc.exe" (Join-Path $RepoRoot 'src\ocr\rapidocrengine.h') -o (Join-Path $TestBuildDir 'moc_rapidocrengine.cpp')
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+$memExe = Join-Path $TestBuildDir 'test_memory_and_cache.exe'
+$memArgs = @(
+    '/nologo', '/EHsc', '/std:c++20', '/Zc:__cplusplus', '/permissive-', '/O2', '/MD', '/utf-8',
+    '/DQT_GUI_LIB',
+    "/I$RepoRoot\src",
+    "/I$TestBuildDir",
+    "/I$QtPrefix\include",
+    "/I$QtPrefix\include\QtCore",
+    "/I$QtPrefix\include\QtGui",
+    "/I$QtPrefix\include\QtTest",
+    (Join-Path $RepoRoot 'tests\test_memory_and_cache.cpp'),
+    (Join-Path $RepoRoot 'src\utils\memorytrimmer.cpp'),
+    (Join-Path $RepoRoot 'src\utils\smartregiondetector.cpp'),
+    (Join-Path $RepoRoot 'src\ocr\rapidocrengine.cpp'),
+    (Join-Path $RepoRoot 'src\ocr\ocrformatter.cpp'),
+    (Join-Path $TestBuildDir 'moc_rapidocrengine.cpp'),
+    "/Fe:$memExe",
+    "/Fo:$TestBuildDir\\",
+    '/link',
+    "/LIBPATH:$QtPrefix\lib",
+    'Qt6Core.lib', 'Qt6Gui.lib', 'Qt6Test.lib',
+    'dwmapi.lib', 'ole32.lib', 'oleaut32.lib', 'psapi.lib', 'user32.lib', 'gdi32.lib'
+)
+& cl.exe @memArgs
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 Run-QTestSuite 'test_smart_region_detector' $smartExe
 Run-QTestSuite 'test_clipboard_pin' $pinExe
 Run-QTestSuite 'test_ocr_formatter' $ocrExe
@@ -312,4 +345,5 @@ Run-QTestSuite 'test_screen_recorder' $recExe
 Run-QTestSuite 'test_global_hotkey' $hkExe
 Run-QTestSuite 'test_shortcut_matcher' $smExe
 Run-QTestSuite 'test_beautify_renderer' $bfExe
+Run-QTestSuite 'test_memory_and_cache' $memExe
 Write-Host '==> All test suites passed!'

@@ -178,17 +178,37 @@ bool PinWidget::scrollEvent(QWheelEvent* event)
     return true;
 }
 
+namespace {
+bool& pinDoubleClickCacheLoaded()
+{
+    static bool s_loaded = false;
+    return s_loaded;
+}
+
+bool& pinDoubleClickCacheValue()
+{
+    static bool s_enabled = true;
+    return s_enabled;
+}
+} // namespace
+
 bool PinWidget::isDoubleClickCloseEnabled()
 {
-    QSettings s(LiquidGlass::uiConfigFilePath(), QSettings::IniFormat);
-    s.beginGroup(QStringLiteral("Pin"));
-    const bool enabled = s.value(QStringLiteral("doubleClickClose"), true).toBool();
-    s.endGroup();
-    return enabled;
+    if (!pinDoubleClickCacheLoaded()) {
+        QSettings s(LiquidGlass::uiConfigFilePath(), QSettings::IniFormat);
+        s.beginGroup(QStringLiteral("Pin"));
+        pinDoubleClickCacheValue() =
+          s.value(QStringLiteral("doubleClickClose"), true).toBool();
+        s.endGroup();
+        pinDoubleClickCacheLoaded() = true;
+    }
+    return pinDoubleClickCacheValue();
 }
 
 void PinWidget::setDoubleClickCloseEnabled(bool enabled)
 {
+    pinDoubleClickCacheValue() = enabled;
+    pinDoubleClickCacheLoaded() = true;
     QSettings s(LiquidGlass::uiConfigFilePath(), QSettings::IniFormat);
     s.beginGroup(QStringLiteral("Pin"));
     s.setValue(QStringLiteral("doubleClickClose"), enabled);

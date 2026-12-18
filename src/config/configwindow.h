@@ -25,6 +25,7 @@ class ConfigWindow : public QWidget
     Q_OBJECT
 public:
     explicit ConfigWindow(QWidget* parent = nullptr);
+    ~ConfigWindow() override;
 
 signals:
     void updateChildren();
@@ -142,6 +143,7 @@ private:
     QLabel* m_hotkeyStatusLabel{ nullptr };
     QLabel* m_winIntegrationStatusLabel{ nullptr };
     QLabel* m_configPathLabel{ nullptr };
+    QLabel* m_memoryStatusLabel{ nullptr };
     QLabel* m_subTitleLabel{ nullptr };
     QLabel* m_navFooterLabel{ nullptr };
 
@@ -151,6 +153,7 @@ private:
                              QKeySequenceEdit* edit);
     void filterShortcutRows(const QString& query);
     void resetAllShortcuts();
+    void refreshMemoryStatusLabel();
     QString actionDisplayName(const QString& actionKey) const;
 
     bool m_loading{ false };

@@ -26,8 +26,14 @@ public:
                              const QColor& c,
                              bool isSquare,
                              QWidget* parent = nullptr);
+    explicit MagnifierWidget(const QImage& rgb32Image,
+                             qreal dpr,
+                             const QColor& c,
+                             bool isSquare,
+                             QWidget* parent = nullptr);
 
     void updateScreenshot(const QPixmap& p);
+    void updateScreenshotImage(const QImage& rgb32Image, qreal dpr);
     void setSelectionOrigin(const QPoint& origin);
     void setHasSelection(bool hasSelection);
 
@@ -63,7 +69,6 @@ private:
     bool m_square;
     QColor m_color;
     QColor m_borderColor;
-    QPixmap m_screenshot;
     QImage m_screenshotImage;
     qreal m_dpr{ 1.0 };
 

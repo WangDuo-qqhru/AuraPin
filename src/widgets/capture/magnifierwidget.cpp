@@ -18,6 +18,18 @@ MagnifierWidget::MagnifierWidget(const QPixmap& p,
                                  const QColor& c,
                                  bool isSquare,
                                  QWidget* parent)
+  : MagnifierWidget(p.toImage().convertToFormat(QImage::Format_RGB32),
+                    p.devicePixelRatio() > 0.0 ? p.devicePixelRatio() : 1.0,
+                    c,
+                    isSquare,
+                    parent)
+{}
+
+MagnifierWidget::MagnifierWidget(const QImage& rgb32Image,
+                                 qreal dpr,
+                                 const QColor& c,
+                                 bool isSquare,
+                                 QWidget* parent)
   : QWidget(parent)
   , m_square(isSquare)
   , m_color(c)
@@ -37,14 +49,24 @@ MagnifierWidget::MagnifierWidget(const QPixmap& p,
         QStringLiteral("%1: 切换全局/相对坐标").arg(coordKey),
     };
 
-    updateScreenshot(p);
+    updateScreenshotImage(rgb32Image, dpr);
 }
 
 void MagnifierWidget::updateScreenshot(const QPixmap& p)
 {
-    m_screenshot = p;
-    m_dpr = p.devicePixelRatio() > 0.0 ? p.devicePixelRatio() : 1.0;
-    m_screenshotImage = p.toImage().convertToFormat(QImage::Format_RGB32);
+    updateScreenshotImage(
+      p.toImage().convertToFormat(QImage::Format_RGB32),
+      p.devicePixelRatio() > 0.0 ? p.devicePixelRatio() : 1.0);
+}
+
+void MagnifierWidget::updateScreenshotImage(const QImage& rgb32Image, qreal dpr)
+{
+    m_dpr = dpr > 0.0 ? dpr : 1.0;
+    if (rgb32Image.isNull() || rgb32Image.format() == QImage::Format_RGB32) {
+        m_screenshotImage = rgb32Image;
+    } else {
+        m_screenshotImage = rgb32Image.convertToFormat(QImage::Format_RGB32);
+    }
 }
 
 void MagnifierWidget::setSelectionOrigin(const QPoint& origin)

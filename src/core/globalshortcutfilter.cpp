@@ -280,44 +280,75 @@ GlobalShortcutFilter::ParsedHotkey GlobalShortcutFilter::parseKeySequence(
     return res;
 }
 
+namespace {
+struct HotkeyIniCache
+{
+    bool loaded{ false };
+    QString capture{ QStringLiteral("Ctrl+1") };
+    QString pin{ QStringLiteral("Ctrl+2") };
+    bool printScreen{ true };
+
+    void ensureLoaded()
+    {
+        if (loaded) {
+            return;
+        }
+        QSettings s(LiquidGlass::uiConfigFilePath(), QSettings::IniFormat);
+        s.beginGroup(QStringLiteral("GlobalHotkeys"));
+        capture =
+          s.value(QStringLiteral("capture"), QStringLiteral("Ctrl+1")).toString().trimmed();
+        pin =
+          s.value(QStringLiteral("pin"), QStringLiteral("Ctrl+2")).toString().trimmed();
+        printScreen = s.value(QStringLiteral("enablePrintScreen"), true).toBool();
+        s.endGroup();
+        loaded = true;
+    }
+};
+
+HotkeyIniCache& hotkeyIniCache()
+{
+    static HotkeyIniCache cache;
+    return cache;
+}
+} // namespace
+
 QString GlobalShortcutFilter::loadCaptureHotkey()
 {
-    QSettings s(LiquidGlass::uiConfigFilePath(), QSettings::IniFormat);
-    s.beginGroup(QStringLiteral("GlobalHotkeys"));
-    const QString val =
-      s.value(QStringLiteral("capture"), QStringLiteral("Ctrl+1")).toString().trimmed();
-    s.endGroup();
-    return val;
+    auto& c = hotkeyIniCache();
+    c.ensureLoaded();
+    return c.capture;
 }
 
 QString GlobalShortcutFilter::loadPinHotkey()
 {
-    QSettings s(LiquidGlass::uiConfigFilePath(), QSettings::IniFormat);
-    s.beginGroup(QStringLiteral("GlobalHotkeys"));
-    const QString val =
-      s.value(QStringLiteral("pin"), QStringLiteral("Ctrl+2")).toString().trimmed();
-    s.endGroup();
-    return val;
+    auto& c = hotkeyIniCache();
+    c.ensureLoaded();
+    return c.pin;
 }
 
 bool GlobalShortcutFilter::loadPrintScreenEnabled()
 {
-    QSettings s(LiquidGlass::uiConfigFilePath(), QSettings::IniFormat);
-    s.beginGroup(QStringLiteral("GlobalHotkeys"));
-    const bool enabled =
-      s.value(QStringLiteral("enablePrintScreen"), true).toBool();
-    s.endGroup();
-    return enabled;
+    auto& c = hotkeyIniCache();
+    c.ensureLoaded();
+    return c.printScreen;
 }
 
 void GlobalShortcutFilter::saveHotkeys(const QString& captureSeq,
                                        const QString& pinSeq,
                                        bool printScreenEnabled)
 {
+    const QString capTrimmed = captureSeq.trimmed();
+    const QString pinTrimmed = pinSeq.trimmed();
+    auto& c = hotkeyIniCache();
+    c.capture = capTrimmed;
+    c.pin = pinTrimmed;
+    c.printScreen = printScreenEnabled;
+    c.loaded = true;
+
     QSettings s(LiquidGlass::uiConfigFilePath(), QSettings::IniFormat);
     s.beginGroup(QStringLiteral("GlobalHotkeys"));
-    s.setValue(QStringLiteral("capture"), captureSeq.trimmed());
-    s.setValue(QStringLiteral("pin"), pinSeq.trimmed());
+    s.setValue(QStringLiteral("capture"), capTrimmed);
+    s.setValue(QStringLiteral("pin"), pinTrimmed);
     s.setValue(QStringLiteral("enablePrintScreen"), printScreenEnabled);
     s.endGroup();
 }

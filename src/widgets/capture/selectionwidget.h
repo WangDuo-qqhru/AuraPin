@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <QTimer>
 #include <QWidget>
 
 class QPropertyAnimation;
@@ -84,6 +85,7 @@ private:
     void setGeometryByKeyboard(const QRect& r);
 
     QPropertyAnimation* m_animation;
+    QTimer m_keyboardSettleTimer;
 
     QColor m_color;
     QPoint m_areaOffset;

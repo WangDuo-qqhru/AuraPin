@@ -18,6 +18,7 @@
 #include "utils/abstractlogger.h"
 #include "utils/confighandler.h"
 #include "utils/filenamehandler.h"
+#include "utils/memorytrimmer.h"
 #include "utils/pathinfo.h"
 #include "utils/valuehandler.h"
 #include "widgets/welcomeguidedialog.h"
@@ -33,7 +34,9 @@
 #include <QDir>
 #include <QIODevice>
 #include <QLibraryInfo>
+#if !defined(DISABLE_UPDATE_CHECKER) || defined(ENABLE_IMGUR)
 #include <QNetworkProxyFactory>
+#endif
 #include <QSharedMemory>
 #include <QTimer>
 #include <QTranslator>
@@ -201,6 +204,9 @@ void configureApp(bool gui, QTranslator& translator, QTranslator& qtTranslator)
 
     auto app = QCoreApplication::instance();
     app->setAttribute(Qt::AA_DontCreateNativeWidgetSiblings, true);
+    if (gui) {
+        MemoryTrimmer::configureStartupLimits();
+    }
     configureTranslation(translator, qtTranslator);
 }
 
@@ -227,7 +233,9 @@ int main(int argc, char* argv[])
     QCoreApplication::setApplicationVersion(APP_VERSION);
     QCoreApplication::setApplicationName(QStringLiteral("AuraPin"));
     QCoreApplication::setOrganizationName(QStringLiteral("AuraPin"));
+#if !defined(DISABLE_UPDATE_CHECKER) || defined(ENABLE_IMGUR)
     QNetworkProxyFactory::setUseSystemConfiguration(true);
+#endif
 
     const bool isDaemonLaunch =
       (argc == 1) ||

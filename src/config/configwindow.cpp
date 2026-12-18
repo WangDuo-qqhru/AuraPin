@@ -13,6 +13,7 @@
 #include "utils/confighandler.h"
 #include "utils/filenamehandler.h"
 #include "utils/globalvalues.h"
+#include "utils/memorytrimmer.h"
 #include "utils/shortcutmatcher.h"
 #include "widgets/glasstoast.h"
 
@@ -431,6 +432,11 @@ ConfigWindow::ConfigWindow(QWidget* parent)
             &ConfigHandler::fileChanged,
             this,
             &ConfigWindow::loadAllValues);
+}
+
+ConfigWindow::~ConfigWindow()
+{
+    FlameshotDaemon::scheduleIdleTrim(3000);
 }
 
 void ConfigWindow::setupUi()
@@ -1565,6 +1571,32 @@ QWidget* ConfigWindow::buildAboutPage()
     m_configPathLabel->setWordWrap(true);
     aLay->addWidget(m_configPathLabel);
 
+    auto* memRow = new QHBoxLayout();
+    m_memoryStatusLabel = new QLabel(aboutCard);
+    m_memoryStatusLabel->setProperty("rowDesc", true);
+    auto* trimMemBtn =
+      new QPushButton(QStringLiteral("立即清理空闲内存"), aboutCard);
+    trimMemBtn->setProperty("chipBtn", true);
+    trimMemBtn->setFixedHeight(28);
+    trimMemBtn->setCursor(Qt::PointingHandCursor);
+    connect(trimMemBtn, &QPushButton::clicked, this, [this]() {
+        const double beforeMB = MemoryTrimmer::currentWorkingSetMB();
+        if (FlameshotDaemon::instance()) {
+            FlameshotDaemon::instance()->trimMemoryNow();
+        } else {
+            MemoryTrimmer::trimProcessMemory(true);
+        }
+        const double afterMB = MemoryTrimmer::currentWorkingSetMB();
+        refreshMemoryStatusLabel();
+        GlassToast::showMessage(
+          QStringLiteral("已释放空闲内存：%1 MB → %2 MB")
+            .arg(beforeMB, 0, 'f', 1)
+            .arg(afterMB, 0, 'f', 1));
+    });
+    memRow->addWidget(m_memoryStatusLabel, 1);
+    memRow->addWidget(trimMemBtn);
+    aLay->addLayout(memRow);
+
     auto* btnRow = new QHBoxLayout();
     auto* openDirBtn = new QPushButton(QStringLiteral("打开配置目录"), aboutCard);
     openDirBtn->setProperty("actionPill", true);
@@ -1638,6 +1670,9 @@ void ConfigWindow::selectNavIndex(int index)
     for (int i = 0; i < m_navButtons.size(); ++i) {
         m_navButtons.at(i)->setChecked(i == m_activeNav);
         m_navButtons.at(i)->update();
+    }
+    if (m_activeNav == 5) {
+        refreshMemoryStatusLabel();
     }
     if (m_telemetryLabel) {
         static const char* kTelemetry[6] = {
@@ -1770,6 +1805,21 @@ void ConfigWindow::loadAllValues()
     } else {
         updateColorSwatchStyles();
     }
+    refreshMemoryStatusLabel();
+}
+
+void ConfigWindow::refreshMemoryStatusLabel()
+{
+    if (!m_memoryStatusLabel) {
+        return;
+    }
+    const double wsMB = MemoryTrimmer::currentWorkingSetMB();
+    const bool ocrActive = FlameshotDaemon::instance() &&
+                           FlameshotDaemon::instance()->isOcrEngineRunning();
+    m_memoryStatusLabel->setText(
+      QStringLiteral("当前物理内存：%1 MB · OCR 子进程：%2（60s 空闲自动休眠）")
+        .arg(wsMB, 0, 'f', 1)
+        .arg(ocrActive ? QStringLiteral("运行中") : QStringLiteral("休眠未加载")));
 }
 
 QString ConfigWindow::actionDisplayName(const QString& actionKey) const

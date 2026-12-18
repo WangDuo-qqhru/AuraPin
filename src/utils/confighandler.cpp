@@ -11,13 +11,19 @@
 #include <QDir>
 #include <QFile>
 #include <QFileSystemWatcher>
+#include <QHash>
 #include <QKeySequence>
 #include <QMap>
+#include <QMutex>
+#include <QMutexLocker>
+#include <QRecursiveMutex>
 #include <QSet>
 #include <QSharedPointer>
 #include <QStandardPaths>
 #include <QVector>
+#include <memory>
 #include <stdexcept>
+#include <utility>
 
 #if defined(Q_OS_MACOS)
 #include <QProcess>
@@ -57,7 +63,17 @@ bool verifyLaunchFile()
 namespace {
 QString resolveAuraPinConfigFilePath()
 {
+    static QMutex pathMutex;
+    static QString cachedAppDir;
+    static QString cachedPath;
+
     const QString appDir = QCoreApplication::applicationDirPath();
+    QMutexLocker locker(&pathMutex);
+    if (!cachedPath.isEmpty() && cachedAppDir == appDir) {
+        return cachedPath;
+    }
+
+    QString resolved;
     if (!appDir.isEmpty()) {
         const QString candidate = appDir + QStringLiteral("/aurapin.ini");
         bool writable = false;
@@ -74,13 +90,151 @@ QString resolveAuraPinConfigFilePath()
             }
         }
         if (writable) {
-            return candidate;
+            resolved = candidate;
         }
     }
-    const QString userDir =
-      QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
-    QDir().mkpath(userDir);
-    return userDir + QStringLiteral("/aurapin.ini");
+    if (resolved.isEmpty()) {
+        const QString userDir =
+          QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
+        QDir().mkpath(userDir);
+        resolved = userDir + QStringLiteral("/aurapin.ini");
+    }
+
+    if (!appDir.isEmpty()) {
+        cachedAppDir = appDir;
+        cachedPath = resolved;
+    }
+    return resolved;
+}
+
+struct SharedConfigStore
+{
+    QRecursiveMutex mutex;
+    std::unique_ptr<QSettings> settings;
+    QString activePath;
+    QHash<QString, std::pair<bool, QVariant>> keyCache;
+    bool allKeysCached{ false };
+    QStringList cachedAllKeys;
+
+    QSettings& ensureSettingsLocked()
+    {
+#ifndef USE_PORTABLE_CONFIG
+        const QString org =
+          qApp ? qApp->organizationName() : QStringLiteral("AuraPin");
+        const QString app =
+          qApp ? qApp->applicationName() : QStringLiteral("AuraPin");
+        const QString keyId = org + QLatin1Char('|') + app;
+        if (!settings || activePath != keyId) {
+            settings = std::make_unique<QSettings>(
+              QSettings::IniFormat, QSettings::UserScope, org, app);
+            activePath = keyId;
+            keyCache.clear();
+            allKeysCached = false;
+            cachedAllKeys.clear();
+        }
+#else
+        const QString path = resolveAuraPinConfigFilePath();
+        if (!settings || activePath != path) {
+            settings =
+              std::make_unique<QSettings>(path, QSettings::IniFormat);
+            activePath = path;
+            keyCache.clear();
+            allKeysCached = false;
+            cachedAllKeys.clear();
+        }
+#endif
+        return *settings;
+    }
+
+    QString fileName()
+    {
+        QMutexLocker locker(&mutex);
+        return ensureSettingsLocked().fileName();
+    }
+
+    bool containsKey(const QString& fullKey)
+    {
+        QMutexLocker locker(&mutex);
+        QSettings& s = ensureSettingsLocked();
+        auto it = keyCache.constFind(fullKey);
+        if (it != keyCache.constEnd()) {
+            return it.value().first;
+        }
+        const bool exists = s.contains(fullKey);
+        const QVariant val = exists ? s.value(fullKey) : QVariant();
+        keyCache.insert(fullKey, { exists, val });
+        return exists;
+    }
+
+    QVariant readKey(const QString& fullKey)
+    {
+        QMutexLocker locker(&mutex);
+        QSettings& s = ensureSettingsLocked();
+        auto it = keyCache.constFind(fullKey);
+        if (it != keyCache.constEnd()) {
+            return it.value().second;
+        }
+        const bool exists = s.contains(fullKey);
+        const QVariant val = exists ? s.value(fullKey) : QVariant();
+        keyCache.insert(fullKey, { exists, val });
+        return val;
+    }
+
+    void writeKey(const QString& fullKey, const QVariant& val, bool syncNow = false)
+    {
+        QMutexLocker locker(&mutex);
+        QSettings& s = ensureSettingsLocked();
+        s.setValue(fullKey, val);
+        keyCache.insert(fullKey, { true, val });
+        if (allKeysCached && !cachedAllKeys.contains(fullKey)) {
+            cachedAllKeys.append(fullKey);
+        }
+        if (syncNow) {
+            s.sync();
+        }
+    }
+
+    void removeKey(const QString& fullKey, bool syncNow = false)
+    {
+        QMutexLocker locker(&mutex);
+        QSettings& s = ensureSettingsLocked();
+        s.remove(fullKey);
+        keyCache.insert(fullKey, { false, QVariant() });
+        if (allKeysCached) {
+            cachedAllKeys.removeAll(fullKey);
+        }
+        if (syncNow) {
+            s.sync();
+        }
+    }
+
+    QStringList allKeys()
+    {
+        QMutexLocker locker(&mutex);
+        QSettings& s = ensureSettingsLocked();
+        if (!allKeysCached) {
+            cachedAllKeys = s.allKeys();
+            allKeysCached = true;
+        }
+        return cachedAllKeys;
+    }
+
+    void syncAndInvalidate()
+    {
+        QMutexLocker locker(&mutex);
+        if (settings) {
+            settings->sync();
+        }
+        keyCache.clear();
+        allKeysCached = false;
+        cachedAllKeys.clear();
+    }
+};
+
+SharedConfigStore& configStore()
+{
+    static SharedConfigStore store;
+    return store;
 }
 } // namespace
 
@@ -270,24 +424,18 @@ static QMap<QString, QSharedPointer<KeySequence>> recognizedShortcuts = {
 // CLASS CONFIGHANDLER
 
 ConfigHandler::ConfigHandler()
-#ifndef USE_PORTABLE_CONFIG
-  : m_settings(QSettings::IniFormat,
-               QSettings::UserScope,
-               qApp->organizationName(),
-               qApp->applicationName())
-#else
-  : m_settings(resolveAuraPinConfigFilePath(), QSettings::IniFormat)
-#endif
 {
     static bool firstInitialization = true;
     if (firstInitialization) {
+        firstInitialization = false;
         // check for error every time the file changes
         m_configWatcher.reset(new QFileSystemWatcher());
         ensureFileWatched();
         QObject::connect(m_configWatcher.data(),
                          &QFileSystemWatcher::fileChanged,
-                         this,
-                         [this](const QString& fileName) {
+                         m_configWatcher.data(),
+                         [](const QString& fileName) {
+                             ConfigHandler::invalidateCache();
                              emit getInstance()->fileChanged();
 
                              if (QFile(fileName).exists()) {
@@ -306,7 +454,11 @@ ConfigHandler::ConfigHandler()
                              }
                          });
     }
-    firstInitialization = false;
+}
+
+void ConfigHandler::invalidateCache()
+{
+    configStore().syncAndInvalidate();
 }
 
 /// Serves as an object to which slots can be connected.
@@ -468,19 +620,20 @@ QString ConfigHandler::filenamePatternDefault()
 
 void ConfigHandler::setDefaultSettings()
 {
-    for (const auto& key : m_settings.allKeys()) {
+    const QStringList keys = configStore().allKeys();
+    for (const auto& key : keys) {
         if (isShortcut(key)) {
             // Do not reset Shortcuts
             continue;
         }
-        m_settings.remove(key);
+        configStore().removeKey(key, false);
     }
-    m_settings.sync();
+    configStore().syncAndInvalidate();
 }
 
 QString ConfigHandler::configFilePath() const
 {
-    return m_settings.fileName();
+    return configStore().fileName();
 }
 
 // GENERIC GETTERS AND SETTERS
@@ -523,12 +676,14 @@ QString ConfigHandler::defaultShortcut(const QString& actionName) const
 void ConfigHandler::resetAllShortcutsToDefault()
 {
     m_skipNextErrorCheck = true;
-    m_settings.beginGroup(CONFIG_GROUP_SHORTCUTS);
-    for (const auto& k : m_settings.allKeys()) {
-        m_settings.remove(k);
+    const QString prefix = QStringLiteral(CONFIG_GROUP_SHORTCUTS "/");
+    const QStringList keys = configStore().allKeys();
+    for (const auto& k : keys) {
+        if (k.startsWith(prefix)) {
+            configStore().removeKey(k, false);
+        }
     }
-    m_settings.endGroup();
-    m_settings.sync();
+    configStore().syncAndInvalidate();
 }
 
 QString ConfigHandler::findShortcutConflict(const QString& actionName,
@@ -575,10 +730,11 @@ bool ConfigHandler::setShortcut(const QString& actionName,
     }
 
     if (shortcut.isEmpty()) {
-        m_settings.beginGroup(CONFIG_GROUP_SHORTCUTS);
-        setValue(actionName, "");
-        m_settings.endGroup();
-        m_settings.sync();
+        m_skipNextErrorCheck = true;
+        configStore().writeKey(
+          QStringLiteral(CONFIG_GROUP_SHORTCUTS "/") + actionName,
+          QString(),
+          true);
         return true;
     }
 
@@ -590,36 +746,38 @@ bool ConfigHandler::setShortcut(const QString& actionName,
         return false;
     }
 
-    m_settings.beginGroup(CONFIG_GROUP_SHORTCUTS);
     m_skipNextErrorCheck = true;
-    m_settings.setValue(actionName, KeySequence().value(shortcut));
-    m_settings.endGroup();
-    m_settings.sync();
+    configStore().writeKey(
+      QStringLiteral(CONFIG_GROUP_SHORTCUTS "/") + actionName,
+      KeySequence().value(shortcut),
+      true);
     return true;
 }
 
 QString ConfigHandler::shortcut(const QString& actionName)
 {
-    QString setting = CONFIG_GROUP_SHORTCUTS "/" + actionName;
-    QString shortcutVal = value(setting).toString();
-    if (!m_settings.contains(setting)) {
+    const QString setting = CONFIG_GROUP_SHORTCUTS "/" + actionName;
+    const QString shortcutVal = value(setting).toString();
+    if (!configStore().containsKey(setting)) {
         // The action uses a shortcut that is a default (not set explicitly by user)
         const QString scope = shortcutScopeOf(actionName);
         const QString normDefault = normalizeShortcutForCompare(shortcutVal);
-        m_settings.beginGroup(CONFIG_GROUP_SHORTCUTS);
-        for (auto& otherAction : m_settings.allKeys()) {
+        const QString prefix = QStringLiteral(CONFIG_GROUP_SHORTCUTS "/");
+        for (const auto& fullKey : configStore().allKeys()) {
+            if (!fullKey.startsWith(prefix)) {
+                continue;
+            }
+            const QString otherAction = fullKey.mid(prefix.size());
             if (otherAction == actionName || shortcutScopeOf(otherAction) != scope) {
                 continue;
             }
             if (!normDefault.isEmpty() &&
-                normalizeShortcutForCompare(m_settings.value(otherAction).toString()) ==
-                  normDefault) {
+                normalizeShortcutForCompare(
+                  configStore().readKey(fullKey).toString()) == normDefault) {
                 // We found an explicit shortcut in the same scope - it takes precedence
-                m_settings.endGroup();
                 return {};
             }
         }
-        m_settings.endGroup();
     }
     return shortcutVal;
 }
@@ -631,7 +789,7 @@ void ConfigHandler::setValue(const QString& key, const QVariant& value)
         // don't let the file watcher initiate another error check
         m_skipNextErrorCheck = true;
         auto val = valueHandler(key)->representation(value);
-        m_settings.setValue(key, val);
+        configStore().writeKey(key, val, false);
     }
 }
 
@@ -639,7 +797,7 @@ QVariant ConfigHandler::value(const QString& key) const
 {
     assertKeyRecognized(key);
 
-    auto val = m_settings.value(key);
+    auto val = configStore().readKey(key);
 
     auto handler = valueHandler(key);
 
@@ -656,12 +814,12 @@ QVariant ConfigHandler::value(const QString& key) const
 
 void ConfigHandler::remove(const QString& key)
 {
-    m_settings.remove(key);
+    configStore().removeKey(key, false);
 }
 
 void ConfigHandler::resetValue(const QString& key)
 {
-    m_settings.setValue(key, valueHandler(key)->fallback());
+    configStore().writeKey(key, valueHandler(key)->fallback(), false);
 }
 
 QSet<QString>& ConfigHandler::recognizedGeneralOptions()
@@ -685,7 +843,7 @@ QSet<QString>& ConfigHandler::recognizedShortcutNames()
 QSet<QString> ConfigHandler::keysFromGroup(const QString& group) const
 {
     QSet<QString> keys;
-    for (const QString& key : m_settings.allKeys()) {
+    for (const QString& key : configStore().allKeys()) {
         if (group == CONFIG_GROUP_GENERAL && !key.contains('/')) {
             keys.insert(key);
         } else if (key.startsWith(group + "/")) {
@@ -758,21 +916,28 @@ bool ConfigHandler::checkUnrecognizedSettings(AbstractLogger* log,
 bool ConfigHandler::checkShortcutConflicts(AbstractLogger* log) const
 {
     bool ok = true;
-    m_settings.beginGroup(CONFIG_GROUP_SHORTCUTS);
-    QStringList shortcuts = m_settings.allKeys();
+    const QString prefix = QStringLiteral(CONFIG_GROUP_SHORTCUTS "/");
+    QStringList shortcuts;
+    for (const QString& fullKey : configStore().allKeys()) {
+        if (fullKey.startsWith(prefix)) {
+            shortcuts.append(fullKey.mid(prefix.size()));
+        }
+    }
     QStringList reportedInLog;
     for (auto key1 = shortcuts.begin(); key1 != shortcuts.end(); ++key1) {
         for (auto key2 = key1 + 1; key2 != shortcuts.end(); ++key2) {
+            const QString full1 = prefix + *key1;
+            const QString full2 = prefix + *key2;
             // values stored in variables are useful when running debugger
-            QString value1 = m_settings.value(*key1).toString(),
-                    value2 = m_settings.value(*key2).toString();
+            QString value1 = configStore().readKey(full1).toString(),
+                    value2 = configStore().readKey(full2).toString();
             // The check will pass if:
             // - one shortcut is empty (the action doesn't use a shortcut)
             // - or one of the settings is not found in m_settings, i.e.
             //   user wants to use flameshot's default shortcut for the action
             // - or the shortcuts for both actions are different
-            if (!(value1.isEmpty() || !m_settings.contains(*key1) ||
-                  !m_settings.contains(*key2) ||
+            if (!(value1.isEmpty() || !configStore().containsKey(full1) ||
+                  !configStore().containsKey(full2) ||
                   shortcutScopeOf(*key1) != shortcutScopeOf(*key2) ||
                   value1 != value2)) {
                 ok = false;
@@ -789,7 +954,6 @@ bool ConfigHandler::checkShortcutConflicts(AbstractLogger* log) const
             }
         }
     }
-    m_settings.endGroup();
     return ok;
 }
 
@@ -802,7 +966,7 @@ bool ConfigHandler::checkShortcutConflicts(AbstractLogger* log) const
 bool ConfigHandler::checkSemantics(AbstractLogger* log,
                                    QList<QString>* offenders) const
 {
-    QStringList allKeys = m_settings.allKeys();
+    QStringList allKeys = configStore().allKeys();
     bool ok = true;
     for (const QString& key : allKeys) {
         // Test if the key is recognized
@@ -811,7 +975,7 @@ bool ConfigHandler::checkSemantics(AbstractLogger* log,
              !recognizedShortcutNames().contains(baseName(key)))) {
             continue;
         }
-        QVariant val = m_settings.value(key);
+        QVariant val = configStore().readKey(key);
         auto valueHandler = this->valueHandler(key);
         if (val.isValid() && !valueHandler->check(val)) {
             // Key does not pass the check
@@ -841,7 +1005,7 @@ bool ConfigHandler::checkSemantics(AbstractLogger* log,
  */
 void ConfigHandler::checkAndHandleError() const
 {
-    if (!QFile(m_settings.fileName()).exists()) {
+    if (!QFile(configStore().fileName()).exists()) {
         setErrorState(false);
     } else {
         setErrorState(!checkForErrors());
@@ -898,7 +1062,8 @@ QString ConfigHandler::errorMessage() const
 
 void ConfigHandler::ensureFileWatched() const
 {
-    QFile file(m_settings.fileName());
+    const QString cfgFile = configStore().fileName();
+    QFile file(cfgFile);
     if (!file.exists()) {
         if (file.open(QFileDevice::WriteOnly)) {
             file.close();
@@ -907,7 +1072,7 @@ void ConfigHandler::ensureFileWatched() const
     if (m_configWatcher != nullptr && m_configWatcher->files().isEmpty() &&
         qApp != nullptr // ensures that the organization name can be accessed
     ) {
-        m_configWatcher->addPath(m_settings.fileName());
+        m_configWatcher->addPath(cfgFile);
     }
 }
 
@@ -959,8 +1124,7 @@ void ConfigHandler::assertKeyRecognized(const QString& key) const
 
 bool ConfigHandler::isShortcut(const QString& key) const
 {
-    return m_settings.group() == QStringLiteral(CONFIG_GROUP_SHORTCUTS) ||
-           key.startsWith(QStringLiteral(CONFIG_GROUP_SHORTCUTS "/"));
+    return key.startsWith(QStringLiteral(CONFIG_GROUP_SHORTCUTS "/"));
 }
 
 QString ConfigHandler::baseName(const QString& key) const
