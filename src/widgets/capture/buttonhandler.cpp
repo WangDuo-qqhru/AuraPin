@@ -2,55 +2,305 @@
 // SPDX-FileCopyrightText: 2017-2019 Alejandro Sirgo Rica & Contributors
 
 #include "buttonhandler.h"
-#include "utils/globalvalues.h"
+#include "tools/capturetool.h"
+#include "utils/confighandler.h"
+#include "utils/liquidglasstheme.h"
+#include "utils/shortcutmatcher.h"
 
+#include <QGraphicsDropShadowEffect>
+#include <QHBoxLayout>
+#include <QIcon>
+#include <QPainter>
 #include <QPoint>
-#include <QScreen>
+#include <QPushButton>
+#include <QWidget>
+#include <algorithm>
 
-// ButtonHandler is a handler for every active button. It makes easier to
-// manipulate the buttons as a unit.
+namespace {
+
+class FrostedToolbarFrame : public QFrame
+{
+public:
+    explicit FrostedToolbarFrame(QWidget* parent = nullptr)
+      : QFrame(parent)
+    {
+        setAttribute(Qt::WA_TranslucentBackground);
+    }
+
+    void setBackdrop(const QPixmap& blurred, const QSize& canvasSize)
+    {
+        m_blurred = blurred;
+        m_canvasSize = canvasSize;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        if (!p.isActive()) {
+            return;
+        }
+        LiquidGlass::paintFrostedPanel(p,
+                                       QRectF(rect()),
+                                       12.0,
+                                       m_blurred,
+                                       m_canvasSize,
+                                       pos(),
+                                       LiquidGlass::currentPalette());
+    }
+
+private:
+    QPixmap m_blurred;
+    QSize m_canvasSize;
+};
+
+bool isActionTool(CaptureTool::Type t)
+{
+    switch (t) {
+        case CaptureTool::TYPE_UNDO:
+        case CaptureTool::TYPE_REDO:
+        case CaptureTool::TYPE_PIN:
+        case CaptureTool::TYPE_SAVE:
+        case CaptureTool::TYPE_EXIT:
+        case CaptureTool::TYPE_COPY:
+        case CaptureTool::TYPE_ACCEPT:
+#ifdef ENABLE_IMGUR
+        case CaptureTool::TYPE_IMAGEUPLOADER:
+#endif
+#if !defined(Q_OS_MACOS)
+        case CaptureTool::TYPE_OPEN_APP:
+#endif
+            return true;
+        default:
+            return false;
+    }
+}
+
+} // namespace
 
 ButtonHandler::ButtonHandler(const QVector<CaptureToolButton*>& v,
                              QObject* parent)
   : QObject(parent)
+  , m_parentWidget(qobject_cast<QWidget*>(parent))
 {
-    setButtons(v);
     init();
+    setButtons(v);
 }
 
 ButtonHandler::ButtonHandler(QObject* parent)
   : QObject(parent)
+  , m_parentWidget(qobject_cast<QWidget*>(parent))
 {
     init();
 }
 
+void ButtonHandler::init()
+{
+    if (!m_parentWidget) {
+        return;
+    }
+    const auto pal = LiquidGlass::currentPalette();
+
+    auto* frame = new FrostedToolbarFrame(m_parentWidget);
+    frame->setBackdrop(m_blurredBackdrop, m_canvasSize);
+    m_toolbar = frame;
+    m_toolbar->setObjectName(QStringLiteral("ModernCaptureToolbar"));
+    m_toolbar->setAttribute(Qt::WA_NoMousePropagation);
+    m_toolbar->setCursor(Qt::ArrowCursor);
+    m_toolbar->setStyleSheet(QStringLiteral("QFrame#ModernCaptureToolbar { background: transparent; border: none; }"));
+
+    auto* shadow = new QGraphicsDropShadowEffect(m_toolbar);
+    shadow->setBlurRadius(20);
+    shadow->setOffset(0, 4);
+    shadow->setColor(QColor(0, 0, 0, pal.dark ? 110 : 62));
+    m_toolbar->setGraphicsEffect(shadow);
+
+    auto* layout = new QHBoxLayout(m_toolbar);
+    layout->setContentsMargins(10, 6, 10, 6);
+    layout->setSpacing(3);
+
+    QPixmap ocrPm(20, 20);
+    ocrPm.fill(Qt::transparent);
+    {
+        QPainter op(&ocrPm);
+        op.setRenderHint(QPainter::Antialiasing, true);
+        const QColor ink = pal.textPrimary;
+        op.setPen(QPen(ink, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        // Four scanner corners
+        op.drawPolyline(QPolygonF({ QPointF(3.0, 6.5), QPointF(3.0, 3.0), QPointF(6.5, 3.0) }));
+        op.drawPolyline(QPolygonF({ QPointF(13.5, 3.0), QPointF(17.0, 3.0), QPointF(17.0, 6.5) }));
+        op.drawPolyline(QPolygonF({ QPointF(3.0, 13.5), QPointF(3.0, 17.0), QPointF(6.5, 17.0) }));
+        op.drawPolyline(QPolygonF({ QPointF(13.5, 17.0), QPointF(17.0, 17.0), QPointF(17.0, 13.5) }));
+        QFont f = op.font();
+        f.setPixelSize(10);
+        f.setBold(true);
+        op.setFont(f);
+        op.drawText(QRectF(3.0, 3.0, 14.0, 14.0),
+                    Qt::AlignCenter,
+                    QStringLiteral("A"));
+    }
+    auto formatTip = [](const QString& label, const QString& actionKey) {
+        const QString hk = ConfigHandler().shortcut(actionKey);
+        if (hk.trimmed().isEmpty()) {
+            return label;
+        }
+        return QStringLiteral("%1 (%2)").arg(label,
+                                             ShortcutMatcher::displayLabel(hk));
+    };
+
+    m_ocrBtn = new QPushButton(m_toolbar);
+    m_ocrBtn->setIcon(QIcon(ocrPm));
+    m_ocrBtn->setIconSize(QSize(18, 18));
+    m_ocrBtn->setFixedSize(30, 30);
+    m_ocrBtn->setCursor(Qt::PointingHandCursor);
+    m_ocrBtn->setToolTip(
+      formatTip(QStringLiteral("提取图像中的文字"), QStringLiteral("TYPE_OCR")));
+    m_ocrBtn->setStyleSheet(
+      QStringLiteral(
+        "QPushButton { border: 1px solid transparent; border-radius: 8px; "
+        "background: transparent; }"
+        "QPushButton:hover { background-color: %1; }"
+        "QPushButton:pressed { background-color: %2; }")
+        .arg(pal.hoverBg.name(QColor::HexArgb),
+             pal.pressedBg.name(QColor::HexArgb)));
+    connect(m_ocrBtn,
+            &QPushButton::clicked,
+            this,
+            &ButtonHandler::ocrButtonClicked);
+
+    const QString actionBtnStyle = m_ocrBtn->styleSheet();
+
+    // 滚动长截图图标 (L)
+    QPixmap longPm(20, 20);
+    longPm.fill(Qt::transparent);
+    {
+        QPainter lp(&longPm);
+        lp.setRenderHint(QPainter::Antialiasing, true);
+        const QColor ink = pal.textPrimary;
+        lp.setPen(QPen(ink, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        lp.drawRoundedRect(QRectF(4.0, 2.5, 12.0, 12.0), 2.5, 2.5);
+        lp.drawLine(QPointF(6.5, 6.0), QPointF(13.5, 6.0));
+        lp.drawLine(QPointF(6.5, 9.5), QPointF(11.5, 9.5));
+        lp.setPen(QPen(pal.accent, 1.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        lp.drawLine(QPointF(10.0, 13.0), QPointF(10.0, 18.0));
+        lp.drawPolyline(QPolygonF({ QPointF(7.2, 15.6),
+                                    QPointF(10.0, 18.2),
+                                    QPointF(12.8, 15.6) }));
+    }
+    m_longCaptureBtn = new QPushButton(m_toolbar);
+    m_longCaptureBtn->setIcon(QIcon(longPm));
+    m_longCaptureBtn->setIconSize(QSize(18, 18));
+    m_longCaptureBtn->setFixedSize(30, 30);
+    m_longCaptureBtn->setCursor(Qt::PointingHandCursor);
+    m_longCaptureBtn->setToolTip(
+      formatTip(QStringLiteral("滚动长截图"),
+                QStringLiteral("TYPE_LONG_CAPTURE")));
+    m_longCaptureBtn->setStyleSheet(actionBtnStyle);
+    connect(m_longCaptureBtn,
+            &QPushButton::clicked,
+            this,
+            &ButtonHandler::longCaptureButtonClicked);
+
+    // 区域录屏 / GIF 图标 (G)
+    QPixmap recPm(20, 20);
+    recPm.fill(Qt::transparent);
+    {
+        QPainter rp(&recPm);
+        rp.setRenderHint(QPainter::Antialiasing, true);
+        const QColor ink = pal.textPrimary;
+        rp.setPen(QPen(ink, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        rp.drawRoundedRect(QRectF(2.5, 4.0, 15.0, 12.0), 2.5, 2.5);
+        rp.setPen(Qt::NoPen);
+        rp.setBrush(QColor(QStringLiteral("#FF2A6D")));
+        rp.drawEllipse(QPointF(10.0, 10.0), 3.4, 3.4);
+    }
+    m_recordBtn = new QPushButton(m_toolbar);
+    m_recordBtn->setIcon(QIcon(recPm));
+    m_recordBtn->setIconSize(QSize(18, 18));
+    m_recordBtn->setFixedSize(30, 30);
+    m_recordBtn->setCursor(Qt::PointingHandCursor);
+    m_recordBtn->setToolTip(
+      formatTip(QStringLiteral("区域录屏 / GIF"),
+                QStringLiteral("TYPE_RECORD_SCREEN")));
+    m_recordBtn->setStyleSheet(actionBtnStyle);
+    connect(m_recordBtn,
+            &QPushButton::clicked,
+            this,
+            &ButtonHandler::recordButtonClicked);
+
+    // 美化导出图标 (B)
+    QPixmap beauPm(20, 20);
+    beauPm.fill(Qt::transparent);
+    {
+        QPainter bp(&beauPm);
+        bp.setRenderHint(QPainter::Antialiasing, true);
+        bp.setPen(QPen(pal.accent, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        bp.drawRoundedRect(QRectF(3.0, 4.0, 14.0, 12.0), 3.0, 3.0);
+        // 中心四角星辉
+        bp.setPen(Qt::NoPen);
+        bp.setBrush(pal.accentHover);
+        QPolygonF star;
+        star << QPointF(10.0, 6.2) << QPointF(11.1, 8.9) << QPointF(13.8, 10.0)
+             << QPointF(11.1, 11.1) << QPointF(10.0, 13.8) << QPointF(8.9, 11.1)
+             << QPointF(6.2, 10.0) << QPointF(8.9, 8.9);
+        bp.drawPolygon(star);
+    }
+    m_beautifyBtn = new QPushButton(m_toolbar);
+    m_beautifyBtn->setIcon(QIcon(beauPm));
+    m_beautifyBtn->setIconSize(QSize(18, 18));
+    m_beautifyBtn->setFixedSize(30, 30);
+    m_beautifyBtn->setCursor(Qt::PointingHandCursor);
+    m_beautifyBtn->setToolTip(
+      formatTip(QStringLiteral("美化导出（圆角/阴影/渐变背景）"),
+                QStringLiteral("TYPE_BEAUTIFY")));
+    m_beautifyBtn->setStyleSheet(actionBtnStyle);
+    connect(m_beautifyBtn,
+            &QPushButton::clicked,
+            this,
+            &ButtonHandler::beautifyButtonClicked);
+
+    m_toolbar->hide();
+}
+
+QWidget* ButtonHandler::toolbarWidget() const
+{
+    return m_toolbar;
+}
+
+void ButtonHandler::setGlassBackdrop(const QPixmap& blurred,
+                                     const QSize& canvasSize)
+{
+    m_blurredBackdrop = blurred;
+    m_canvasSize = canvasSize;
+    if (auto* f = static_cast<FrostedToolbarFrame*>(m_toolbar)) {
+        f->setBackdrop(blurred, canvasSize);
+    }
+}
+
 void ButtonHandler::hide()
 {
-    for (CaptureToolButton* b : m_vectorButtons) {
-        b->hide();
+    if (m_toolbar) {
+        m_toolbar->hide();
     }
 }
 
 void ButtonHandler::show()
 {
-    if (m_vectorButtons.isEmpty() || m_vectorButtons.first()->isVisible()) {
+    if (!m_toolbar || m_vectorButtons.isEmpty()) {
         return;
     }
+    m_toolbar->adjustSize();
+    m_toolbar->raise();
+    m_toolbar->show();
     for (CaptureToolButton* b : m_vectorButtons) {
-        b->animatedShow();
+        b->show();
     }
 }
 
 bool ButtonHandler::isVisible() const
 {
-    bool ret = true;
-    for (const CaptureToolButton* b : m_vectorButtons) {
-        if (!b->isVisible()) {
-            ret = false;
-            break;
-        }
-    }
-    return ret;
+    return m_toolbar && m_toolbar->isVisible();
 }
 
 bool ButtonHandler::buttonsAreInside() const
@@ -60,168 +310,162 @@ bool ButtonHandler::buttonsAreInside() const
 
 size_t ButtonHandler::size() const
 {
-    return m_vectorButtons.size();
+    return static_cast<size_t>(m_vectorButtons.size());
 }
 
-// updatePosition updates the position of the buttons around the
-// selection area. Ignores the sides blocked by the end of the screen.
-// When the selection is too small, it works on a virtual selection with
-// the original in the center.
-void ButtonHandler::updatePosition(const QRect& selection)
+void ButtonHandler::rebuildToolbarLayout()
 {
-    resetRegionTrack();
-    const int vecLength = m_vectorButtons.size();
-    if (vecLength == 0) {
+    if (!m_toolbar) {
         return;
     }
-    // Copy of the selection area for internal modifications
-    m_selection = intersectWithAreas(selection);
-    updateBlockedSides();
-    ensureSelectionMinimumSize();
-    // Indicates the actual button to be moved
-    int elemIndicator = 0;
+    auto* layout = qobject_cast<QHBoxLayout*>(m_toolbar->layout());
+    if (!layout) {
+        return;
+    }
 
-    while (elemIndicator < vecLength) {
+    while (QLayoutItem* item = layout->takeAt(0)) {
+        delete item;
+    }
+    for (QFrame* sep : m_separators) {
+        sep->deleteLater();
+    }
+    m_separators.clear();
 
-        // Add them inside the area when there is no more space
-        if (m_allSidesBlocked) {
-            m_selection = selection;
-            positionButtonsInside(elemIndicator);
-            break; // the while
+    bool separatorInserted = false;
+    bool sawDrawingTool = false;
+
+    for (CaptureToolButton* b : m_vectorButtons) {
+        const bool isAct = isActionTool(b->buttonType());
+        if (!isAct) {
+            sawDrawingTool = true;
         }
-        // Number of buttons per row column
-        int buttonsPerRow =
-          (m_selection.width() + m_separator) / (m_buttonExtendedSize);
-        int buttonsPerCol =
-          (m_selection.height() + m_separator) / (m_buttonExtendedSize);
-        // Buttons to be placed in the corners
-        int extraButtons =
-          (vecLength - elemIndicator) - (buttonsPerRow + buttonsPerCol) * 2;
-        int elemsAtCorners = extraButtons > 4 ? 4 : extraButtons;
-        int maxExtra = 2;
-        if (m_oneHorizontalBlocked) {
-            maxExtra = 1;
-        } else if (m_horizontalyBlocked) {
-            maxExtra = 0;
-        }
-        int elemCornersTop = qBound(0, elemsAtCorners, maxExtra);
-        elemsAtCorners -= elemCornersTop;
-        int elemCornersBotton = qBound(0, elemsAtCorners, maxExtra);
-
-        // Add buttons at the button of the selection
-        if (!m_blockedBotton) {
-            int addCounter = buttonsPerRow + elemCornersBotton;
-            // Don't add more than we have
-            addCounter = qBound(0, addCounter, vecLength - elemIndicator);
-            QPoint center = QPoint(m_selection.center().x(),
-                                   m_selection.bottom() + m_separator);
-            if (addCounter > buttonsPerRow) {
-                adjustHorizontalCenter(center);
+        if (isAct && sawDrawingTool && !separatorInserted) {
+            auto* sep = new QFrame(m_toolbar);
+            sep->setFrameShape(QFrame::NoFrame);
+            sep->setFixedSize(1, 20);
+            sep->setStyleSheet(
+              QStringLiteral("background-color: %1;")
+                .arg(LiquidGlass::currentPalette().divider.name(
+                  QColor::HexArgb)));
+            layout->addWidget(sep);
+            m_separators.append(sep);
+            if (m_ocrBtn) {
+                m_ocrBtn->show();
+                layout->addWidget(m_ocrBtn);
             }
-            // ElemIndicator, elemsAtCorners
-            QVector<QPoint> positions =
-              horizontalPoints(center, addCounter, true);
-            moveButtonsToPoints(positions, elemIndicator);
-        }
-        // Add buttons to the right side of the selection
-        if (!m_blockedRight && elemIndicator < vecLength) {
-            int addCounter = buttonsPerCol;
-            addCounter = qBound(0, addCounter, vecLength - elemIndicator);
-
-            QPoint center = QPoint(m_selection.right() + m_separator,
-                                   m_selection.center().y());
-            QVector<QPoint> positions =
-              verticalPoints(center, addCounter, false);
-            moveButtonsToPoints(positions, elemIndicator);
-        }
-        // Add buttons at the top of the selection
-        if (!m_blockedTop && elemIndicator < vecLength) {
-            int addCounter = buttonsPerRow + elemCornersTop;
-            addCounter = qBound(0, addCounter, vecLength - elemIndicator);
-            QPoint center = QPoint(m_selection.center().x(),
-                                   m_selection.top() - m_buttonExtendedSize);
-            if (addCounter == 1 + buttonsPerRow) {
-                adjustHorizontalCenter(center);
+            if (m_longCaptureBtn) {
+                m_longCaptureBtn->show();
+                layout->addWidget(m_longCaptureBtn);
             }
-            QVector<QPoint> positions =
-              horizontalPoints(center, addCounter, false);
-            moveButtonsToPoints(positions, elemIndicator);
+            if (m_recordBtn) {
+                m_recordBtn->show();
+                layout->addWidget(m_recordBtn);
+            }
+            if (m_beautifyBtn) {
+                m_beautifyBtn->show();
+                layout->addWidget(m_beautifyBtn);
+            }
+            separatorInserted = true;
         }
-        // Add buttons to the left side of the selection
-        if (!m_blockedLeft && elemIndicator < vecLength) {
-            int addCounter = buttonsPerCol;
-            addCounter = qBound(0, addCounter, vecLength - elemIndicator);
-
-            QPoint center = QPoint(m_selection.left() - m_buttonExtendedSize,
-                                   m_selection.center().y());
-            QVector<QPoint> positions =
-              verticalPoints(center, addCounter, true);
-            moveButtonsToPoints(positions, elemIndicator);
-        }
-        // If there are elements for the next cycle, increase the size of the
-        // base area
-        if (elemIndicator < vecLength && !(m_allSidesBlocked)) {
-            expandSelection();
-        }
-        updateBlockedSides();
+        b->setParent(m_toolbar);
+        b->show();
+        layout->addWidget(b);
     }
+    if (!separatorInserted) {
+        if (m_ocrBtn) {
+            m_ocrBtn->show();
+            layout->addWidget(m_ocrBtn);
+        }
+        if (m_longCaptureBtn) {
+            m_longCaptureBtn->show();
+            layout->addWidget(m_longCaptureBtn);
+        }
+        if (m_recordBtn) {
+            m_recordBtn->show();
+            layout->addWidget(m_recordBtn);
+        }
+        if (m_beautifyBtn) {
+            m_beautifyBtn->show();
+            layout->addWidget(m_beautifyBtn);
+        }
+    }
+
+    m_toolbar->adjustSize();
 }
 
-int ButtonHandler::calculateShift(int elements, bool reverse) const
+void ButtonHandler::setButtons(const QVector<CaptureToolButton*>& v)
 {
-    int shift = 0;
-    if (elements % 2 == 0) {
-        shift = m_buttonExtendedSize * (elements / 2) - (m_separator / 2);
-    } else {
-        shift =
-          m_buttonExtendedSize * ((elements - 1) / 2) + m_buttonBaseSize / 2;
+    if (v.isEmpty()) {
+        return;
     }
-    if (!reverse) {
-        shift -= m_buttonBaseSize;
+    for (CaptureToolButton* b : m_vectorButtons) {
+        if (!v.contains(b)) {
+            b->deleteLater();
+        }
     }
-
-    return shift;
-}
-// horizontalPoints is an auxiliary method for the button position computation.
-// starts from a known center and keeps adding elements horizontally
-// and returns the computed positions.
-QVector<QPoint> ButtonHandler::horizontalPoints(const QPoint& center,
-                                                const int elements,
-                                                const bool leftToRight) const
-{
-    QVector<QPoint> res;
-    // Distance from the center to start adding buttons
-    int shift = calculateShift(elements, leftToRight);
-
-    int x = leftToRight ? center.x() - shift : center.x() + shift;
-    QPoint i(x, center.y());
-    while (elements > res.length()) {
-        res.append(i);
-        leftToRight ? i.setX(i.x() + m_buttonExtendedSize)
-                    : i.setX(i.x() - m_buttonExtendedSize);
-    }
-    return res;
+    m_vectorButtons = v;
+    rebuildToolbarLayout();
 }
 
-// verticalPoints is an auxiliary method for the button position computation.
-// starts from a known center and keeps adding elements vertically
-// and returns the computed positions.
-QVector<QPoint> ButtonHandler::verticalPoints(const QPoint& center,
-                                              const int elements,
-                                              const bool upToDown) const
+QRect ButtonHandler::toolbarGeometry() const
 {
-    QVector<QPoint> res;
-    // Distance from the center to start adding buttons
-    int shift = calculateShift(elements, upToDown);
+    return m_toolbar ? m_toolbar->geometry() : QRect();
+}
 
-    int y = upToDown ? center.y() - shift : center.y() + shift;
-    QPoint i(center.x(), y);
-    while (elements > res.length()) {
-        res.append(i);
-        upToDown ? i.setY(i.y() + m_buttonExtendedSize)
-                 : i.setY(i.y() - m_buttonExtendedSize);
+void ButtonHandler::updatePosition(const QRect& selection)
+{
+    if (!m_toolbar || m_vectorButtons.isEmpty()) {
+        return;
     }
-    return res;
+
+    m_toolbar->adjustSize();
+    const QSize barSize = m_toolbar->sizeHint();
+    const QRect bounds = intersectWithAreas(selection).isValid()
+                           ? [this, &selection]() {
+                                 QRect best;
+                                 for (const QRect& r : m_screenRegions) {
+                                     if (r.intersects(selection)) {
+                                         best = best.isNull() ? r : best.united(r);
+                                     }
+                                 }
+                                 return best.isNull() && m_parentWidget
+                                          ? m_parentWidget->rect()
+                                          : best;
+                             }()
+                           : (m_parentWidget ? m_parentWidget->rect() : QRect());
+
+    const int margin = 8;
+    const int subBarReserve = 48; // leave space for ToolPropertyBar when below
+
+    int x = selection.right() - barSize.width() + 1;
+    x = qBound(bounds.left() + margin,
+               x,
+               std::max(bounds.left() + margin,
+                        bounds.right() - barSize.width() - margin));
+
+    int y = selection.bottom() + margin;
+    m_placedAbove = false;
+    m_buttonsAreInside = false;
+
+    if (y + barSize.height() + subBarReserve > bounds.bottom() - margin) {
+        const int aboveY = selection.top() - barSize.height() - margin;
+        if (aboveY >= bounds.top() + margin + subBarReserve ||
+            (y + barSize.height() > bounds.bottom() - margin &&
+             aboveY >= bounds.top() + margin)) {
+            y = aboveY;
+            m_placedAbove = true;
+        } else if (y + barSize.height() > bounds.bottom() - margin) {
+            // Selection spans nearly full screen height: place inside bottom-right
+            y = bounds.bottom() - barSize.height() - 12;
+            x = std::max(bounds.left() + 12,
+                         selection.right() - barSize.width() - 12);
+            m_buttonsAreInside = true;
+        }
+    }
+
+    m_toolbar->move(x, y);
+    m_toolbar->update();
+    emit toolbarPositionUpdated(m_toolbar->geometry(), m_placedAbove);
 }
 
 QRect ButtonHandler::intersectWithAreas(const QRect& rect)
@@ -236,152 +480,10 @@ QRect ButtonHandler::intersectWithAreas(const QRect& rect)
     return res;
 }
 
-void ButtonHandler::init()
-{
-    m_separator = GlobalValues::buttonBaseSize() / 4;
-}
-
-void ButtonHandler::resetRegionTrack()
-{
-    m_buttonsAreInside = false;
-}
-
-void ButtonHandler::updateBlockedSides()
-{
-    QRegion screenRegion{};
-    for (const QRect& rect : m_screenRegions) {
-        screenRegion += rect;
-    }
-
-    const int EXTENSION = m_separator * 2 + m_buttonBaseSize;
-    // Right
-    QPoint pointA(m_selection.right() + EXTENSION, m_selection.bottom());
-    QPoint pointB(pointA.x(), m_selection.top());
-    m_blockedRight =
-      !(screenRegion.contains(pointA) && screenRegion.contains(pointB));
-    // Left
-    pointA.setX(m_selection.left() - EXTENSION);
-    pointB.setX(pointA.x());
-    m_blockedLeft =
-      !(screenRegion.contains(pointA) && screenRegion.contains(pointB));
-    // Bottom
-    pointA = QPoint(m_selection.left(), m_selection.bottom() + EXTENSION);
-    pointB = QPoint(m_selection.right(), pointA.y());
-    m_blockedBotton =
-      !(screenRegion.contains(pointA) && screenRegion.contains(pointB));
-    // Top
-    pointA.setY(m_selection.top() - EXTENSION);
-    pointB.setY(pointA.y());
-    m_blockedTop =
-      !(screenRegion.contains(pointA) && screenRegion.contains(pointB));
-    // Auxiliary
-    m_oneHorizontalBlocked =
-      (!m_blockedRight && m_blockedLeft) || (m_blockedRight && !m_blockedLeft);
-    m_horizontalyBlocked = (m_blockedRight && m_blockedLeft);
-    m_allSidesBlocked =
-      (m_blockedBotton && m_horizontalyBlocked && m_blockedTop);
-}
-
-void ButtonHandler::expandSelection()
-{
-    int& s = m_buttonExtendedSize;
-    m_selection = m_selection + QMargins(s, s, s, s);
-    m_selection = intersectWithAreas(m_selection);
-}
-
-void ButtonHandler::positionButtonsInside(int index)
-{
-    // Position the buttons in the botton-center of the main but inside of the
-    // selection.
-    QRect mainArea = m_selection;
-    mainArea = intersectWithAreas(mainArea);
-    const int buttonsPerRow = (mainArea.width()) / (m_buttonExtendedSize);
-    if (buttonsPerRow == 0) {
-        return;
-    }
-    QPoint center =
-      QPoint(mainArea.center().x(), mainArea.bottom() - m_buttonExtendedSize);
-
-    while (m_vectorButtons.size() > index) {
-        int addCounter = buttonsPerRow;
-        addCounter = qBound(0, addCounter, m_vectorButtons.size() - index);
-        QVector<QPoint> positions = horizontalPoints(center, addCounter, true);
-        moveButtonsToPoints(positions, index);
-        center.setY(center.y() - m_buttonExtendedSize);
-    }
-
-    m_buttonsAreInside = true;
-}
-
-void ButtonHandler::ensureSelectionMinimumSize()
-{
-    // Detect if a side is smaller than a button in order to prevent collision
-    // and redimension the base area to the base size of a single button per
-    // side
-    if (m_selection.width() < m_buttonBaseSize) {
-        if (!m_blockedLeft) {
-            m_selection.setX(m_selection.x() -
-                             (m_buttonBaseSize - m_selection.width()) / 2);
-        }
-        m_selection.setWidth(m_buttonBaseSize);
-    }
-    if (m_selection.height() < m_buttonBaseSize) {
-        if (!m_blockedTop) {
-            m_selection.setY(m_selection.y() -
-                             (m_buttonBaseSize - m_selection.height()) / 2);
-        }
-        m_selection.setHeight(m_buttonBaseSize);
-    }
-}
-
-void ButtonHandler::moveButtonsToPoints(const QVector<QPoint>& points,
-                                        int& index)
-{
-    for (const QPoint& p : points) {
-        auto* button = m_vectorButtons[index];
-        button->move(p);
-        ++index;
-    }
-}
-
-void ButtonHandler::adjustHorizontalCenter(QPoint& center)
-{
-    if (m_blockedLeft) {
-        center.setX(center.x() + m_buttonExtendedSize / 2);
-    } else if (m_blockedRight) {
-        center.setX(center.x() - m_buttonExtendedSize / 2);
-    }
-}
-
-// setButtons redefines the buttons of the button handler
-void ButtonHandler::setButtons(const QVector<CaptureToolButton*>& v)
-{
-    if (v.isEmpty()) {
-        return;
-    }
-
-    for (CaptureToolButton* b : m_vectorButtons) {
-        delete (b);
-    }
-    m_vectorButtons = v;
-    m_buttonBaseSize = GlobalValues::buttonBaseSize();
-    m_buttonExtendedSize = m_buttonBaseSize + m_separator;
-}
-
 bool ButtonHandler::contains(const QPoint& p) const
 {
-    if (m_vectorButtons.isEmpty()) {
-        return false;
-    }
-    QPoint first(m_vectorButtons.first()->pos());
-    QPoint last(m_vectorButtons.last()->pos());
-    bool firstIsTopLeft = (first.x() <= last.x() && first.y() <= last.y());
-    QPoint topLeft = firstIsTopLeft ? first : last;
-    QPoint bottonRight = firstIsTopLeft ? last : first;
-    topLeft += QPoint(-m_separator, -m_separator);
-    bottonRight += QPoint(m_buttonExtendedSize, m_buttonExtendedSize);
-    QRegion r(QRect(topLeft, bottonRight).normalized());
-    return r.contains(p);
+    return m_toolbar && m_toolbar->isVisible() &&
+           m_toolbar->geometry().contains(p);
 }
 
 void ButtonHandler::updateScreenRegions(const QVector<QRect>& rects)

@@ -25,6 +25,12 @@ target_sources(
           pathinfo.cpp
           colorutils.cpp
           history.cpp
+          smartregiondetector.h
+          smartregiondetector.cpp
+          shortcutmatcher.h
+          shortcutmatcher.cpp
+          liquidglasstheme.h
+          liquidglasstheme.cpp
           strfparse.cpp
 )
 

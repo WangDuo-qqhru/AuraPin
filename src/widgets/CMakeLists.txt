@@ -18,6 +18,8 @@ target_sources(
         orientablepushbutton.h
 
         colorpickerwidget.h
+        delaycountdownwidget.h
+        glasstoast.h
         capture/capturetoolobjects.h
 )
 
@@ -45,6 +47,8 @@ target_sources(
         notificationwidget.cpp
         orientablepushbutton.cpp
         colorpickerwidget.cpp
+        delaycountdownwidget.cpp
+        glasstoast.cpp
         capture/capturetoolobjects.cpp
 )
 

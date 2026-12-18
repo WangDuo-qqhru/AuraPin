@@ -340,6 +340,10 @@ QVariant ButtonList::fallback()
     auto buttons = CaptureToolButton::getIterableButtonTypes();
     buttons.removeOne(CaptureTool::TYPE_SIZEDECREASE);
     buttons.removeOne(CaptureTool::TYPE_SIZEINCREASE);
+    buttons.removeOne(CaptureTool::TYPE_MOVESELECTION);
+    buttons.removeOne(CaptureTool::TYPE_RECTANGLE);
+    buttons.removeOne(CaptureTool::TYPE_INVERT);
+    buttons.removeOne(CaptureTool::TYPE_OPEN_APP);
     sortButtons(buttons);
     return QVariant::fromValue(buttons);
 }

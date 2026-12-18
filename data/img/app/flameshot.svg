@@ -1,6 +1,82 @@
-<svg xmlns="http://www.w3.org/2000/svg" version="1.1" viewBox="0 0 64 64" width="64" height="64">
-	<path fill="#80a" d="M32 0a1 1 0 0 1 0 64 1 1 0 0 1 0-64z"/>
-	<path fill="#f06" d="M34.3017 27.7637c18.5541-3.5813 19.2668-11.6731 19.2668-11.6731 0 0-1.4612 25.0778-15.0207 26.4046-17.1831 1.6813-19.7503 9.7875-19.7503 9.7875 0 0 4.5952-22.4132 15.5042-24.5189z"/>
-	<path fill="#f60" d="M23.1064 26.6572C38.8278 20 37.3879 9.1375 37.3879 9.1375c0 0 8.6799 22.1583-4.3324 27.3241-14.5361 5.7708-13.8893 15.628-13.8893 15.628 0 0-5.2933-21.5219 3.9401-25.4323z"/>
-	<path fill="#fc0" d="M13.8449 32.5477C22.6778 20.9 20.691 12.7314 20.691 12.7314c0 0 11.309 14.1903 3.616 23-8.6025 9.8183-4.8561 16.6489-4.8561 16.6489 0 0-10.6723-13.1315-5.6061-19.8119z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <!-- 晶透玻璃底板渐变：冰蓝 -> 极光蓝 -> 淡紫 -->
+    <linearGradient id="glassPlate" x1="64" y1="40" x2="464" y2="472" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#78E4FF"/>
+      <stop offset="48%" stop-color="#3B82F6"/>
+      <stop offset="100%" stop-color="#8B5CF6"/>
+    </linearGradient>
+
+    <!-- 玻璃表面折射反光渐变 -->
+    <linearGradient id="topGloss" x1="256" y1="36" x2="256" y2="280" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.62"/>
+      <stop offset="65%" stop-color="#FFFFFF" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.0"/>
+    </linearGradient>
+
+    <!-- 玻璃边框镜面高光 -->
+    <linearGradient id="rimStroke" x1="48" y1="48" x2="464" y2="464" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.92"/>
+      <stop offset="45%" stop-color="#BAE6FD" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#E9D5FF" stop-opacity="0.72"/>
+    </linearGradient>
+
+    <!-- 中心晶透光环外圈 -->
+    <radialGradient id="auraHalo" cx="50%" cy="46%" r="44%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.35"/>
+      <stop offset="70%" stop-color="#E0F2FE" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.0"/>
+    </radialGradient>
+
+    <!-- 几何快门叶片白透渐变 -->
+    <linearGradient id="bladeGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.98"/>
+      <stop offset="100%" stop-color="#E0F2FE" stop-opacity="0.80"/>
+    </linearGradient>
+    <linearGradient id="bladeAltGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.88"/>
+      <stop offset="100%" stop-color="#C7D2FE" stop-opacity="0.68"/>
+    </linearGradient>
+
+    <clipPath id="plateClip">
+      <rect x="32" y="32" width="448" height="448" rx="112" ry="112"/>
+    </clipPath>
+  </defs>
+
+  <!-- 晶透主底板 -->
+  <rect x="32" y="32" width="448" height="448" rx="112" ry="112" fill="url(#glassPlate)"/>
+
+  <!-- 内部极光柔光 & 顶部镜面折射弧 -->
+  <g clip-path="url(#plateClip)">
+    <circle cx="256" cy="240" r="220" fill="url(#auraHalo)"/>
+    <ellipse cx="256" cy="108" rx="260" ry="120" fill="url(#topGloss)"/>
+  </g>
+
+  <!-- 晶透玻璃外圈镜面描边 -->
+  <rect x="40" y="40" width="432" height="432" rx="104" ry="104"
+        fill="none" stroke="url(#rimStroke)" stroke-width="10"/>
+
+  <!-- 极简 6 瓣光影快门环（高辨识度纯几何造型） -->
+  <g transform="translate(256, 256)">
+    <!-- 细晶透外圈 -->
+    <circle cx="0" cy="0" r="144" fill="none" stroke="#FFFFFF" stroke-opacity="0.32" stroke-width="4"/>
+
+    <!-- 6 片对称几何快门瓣 -->
+    <path d="M 38,-126 A 132,132 0 0,1 124,-45 L 48,-22 A 52,52 0 0,0 14,-48 Z"
+          fill="url(#bladeGrad)"/>
+    <path d="M 38,-126 A 132,132 0 0,1 124,-45 L 48,-22 A 52,52 0 0,0 14,-48 Z"
+          transform="rotate(60)" fill="url(#bladeAltGrad)"/>
+    <path d="M 38,-126 A 132,132 0 0,1 124,-45 L 48,-22 A 52,52 0 0,0 14,-48 Z"
+          transform="rotate(120)" fill="url(#bladeGrad)"/>
+    <path d="M 38,-126 A 132,132 0 0,1 124,-45 L 48,-22 A 52,52 0 0,0 14,-48 Z"
+          transform="rotate(180)" fill="url(#bladeAltGrad)"/>
+    <path d="M 38,-126 A 132,132 0 0,1 124,-45 L 48,-22 A 52,52 0 0,0 14,-48 Z"
+          transform="rotate(240)" fill="url(#bladeGrad)"/>
+    <path d="M 38,-126 A 132,132 0 0,1 124,-45 L 48,-22 A 52,52 0 0,0 14,-48 Z"
+          transform="rotate(300)" fill="url(#bladeAltGrad)"/>
+
+    <!-- 中心清透光孔 -->
+    <circle cx="0" cy="0" r="34" fill="#FFFFFF" fill-opacity="0.22" stroke="#FFFFFF" stroke-width="5"/>
+    <circle cx="-8" cy="-8" r="9" fill="#FFFFFF" fill-opacity="0.90"/>
+  </g>
 </svg>

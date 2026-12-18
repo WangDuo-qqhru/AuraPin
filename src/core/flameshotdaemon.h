@@ -2,6 +2,11 @@
 
 #include <QByteArray>
 #include <QObject>
+#include <QPointer>
+
+#ifdef Q_OS_WIN
+#include "core/globalshortcutfilter.h"
+#endif
 
 #if !(defined(Q_OS_MACOS) || defined(Q_OS_WIN))
 #include <QtDBus/QDBusAbstractAdaptor>
@@ -13,6 +18,7 @@ class QDBusMessage;
 class QDBusConnection;
 class TrayIcon;
 class CaptureWidget;
+class RapidOcrEngine;
 
 #if !defined(DISABLE_UPDATE_CHECKER)
 class QNetworkAccessManager;
@@ -27,15 +33,35 @@ public:
     static void start();
     static FlameshotDaemon* instance();
     static void createPin(const QPixmap& capture, QRect geometry);
+    static void runOcr(const QPixmap& capture);
+    static void startLongCapture(const QRect& logicalRect,
+                                 const QRect& physicalRect);
+    static void startRecording(const QRect& logicalRect,
+                               const QRect& physicalRect);
+    static void openBeautify(const QPixmap& capture);
+    static void pinFromClipboard();
     static void copyToClipboard(const QPixmap& capture);
     static void copyToClipboard(const QString& text,
                                 const QString& notification = "");
     static bool isThisInstanceHostingWidgets();
+    static bool isOcrDirectCopy();
+    static void setOcrDirectCopy(bool enabled);
 
     void sendTrayNotification(
       const QString& text,
-      const QString& title = QStringLiteral("Flameshot Info"),
+      const QString& title = QStringLiteral("AuraPin"),
       const int timeout = 5000);
+
+    void attachPinFromClipboard();
+    void startOcr(const QPixmap& capture);
+    void openLongCapture(const QRect& logicalRect, const QRect& physicalRect);
+    void openRecording(const QRect& logicalRect, const QRect& physicalRect);
+    void showBeautifyDialog(const QPixmap& capture);
+    void disableAllPinClickThrough();
+    void closeAllPins();
+#ifdef Q_OS_WIN
+    GlobalShortcutFilter::HotkeyRegisterResult reloadGlobalHotkeys();
+#endif
 
 #if defined(USE_KDSINGLEAPPLICATION) &&                                        \
   (defined(Q_OS_MACOS) || defined(Q_OS_WIN))
@@ -62,6 +88,7 @@ private:
     FlameshotDaemon();
     void quitIfIdle();
     void attachPin(const QPixmap& pixmap, QRect geometry);
+    void attachWidget(QWidget* widget);
     void attachScreenshotToClipboard(const QPixmap& pixmap);
 
     void attachPin(const QByteArray& data);
@@ -71,6 +98,7 @@ private:
 
     void initTrayIcon();
     void enableTrayIcon(bool enable);
+    RapidOcrEngine* ensureOcrEngine();
 
 #if !(defined(Q_OS_MACOS) || defined(Q_OS_WIN))
     static QDBusMessage createMethodCall(const QString& method);
@@ -83,6 +111,13 @@ private:
     bool m_clipboardSignalBlocked;
     QList<QWidget*> m_widgets;
     TrayIcon* m_trayIcon;
+    RapidOcrEngine* m_ocrEngine{ nullptr };
+    int m_pendingSilentOcr{ 0 };
+    QPointer<QWidget> m_activeLongCapture;
+    QPointer<QWidget> m_activeRecorder;
+#ifdef Q_OS_WIN
+    GlobalShortcutFilter* m_globalShortcutFilter{ nullptr };
+#endif
 
 #if !defined(DISABLE_UPDATE_CHECKER)
     QString m_appLatestUrl;

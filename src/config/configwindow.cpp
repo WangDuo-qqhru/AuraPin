@@ -1,169 +1,2065 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// SPDX-FileCopyrightText: 2017-2019 Alejandro Sirgo Rica & Contributors
 
 #include "configwindow.h"
-#include "config/configresolver.h"
-#include "config/filenameeditor.h"
-#include "config/generalconf.h"
-#include "config/shortcutswidget.h"
-#include "config/visualseditor.h"
-#include "utils/colorutils.h"
+
+#include "core/flameshotdaemon.h"
+#ifdef Q_OS_WIN
+#include "core/globalshortcutfilter.h"
+#endif
+#include "ocr/rapidocrengine.h"
+#include "recording/screenrecorder.h"
+#include "tools/pin/pinwidget.h"
 #include "utils/confighandler.h"
+#include "utils/filenamehandler.h"
 #include "utils/globalvalues.h"
-#include "utils/pathinfo.h"
+#include "utils/shortcutmatcher.h"
+#include "widgets/glasstoast.h"
 
 #include <QApplication>
-#include <QDialogButtonBox>
-#include <QFileSystemWatcher>
-#include <QIcon>
+#include <QCheckBox>
+#include <QClipboard>
+#include <QColorDialog>
+#include <QComboBox>
+#include <QDesktopServices>
+#include <QDir>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QFrame>
+#include <QGridLayout>
+#include <QHBoxLayout>
 #include <QKeyEvent>
+#include <QKeySequenceEdit>
 #include <QLabel>
-#include <QSizePolicy>
-#include <QTabBar>
-#include <QTextStream>
+#include <QLinearGradient>
+#include <QLineEdit>
+#include <QMessageBox>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QSettings>
+#include <QShowEvent>
+#include <QSlider>
+#include <QSpinBox>
+#include <QStackedWidget>
+#include <QSysInfo>
+#include <QUrl>
 #include <QVBoxLayout>
+#include <algorithm>
 
-// ConfigWindow contains the menus where you can configure the application
+#ifndef FLAMESHOT_GIT_HASH
+#define FLAMESHOT_GIT_HASH "-"
+#endif
+
+namespace {
+
+QString ocrSettingsPath()
+{
+    const QFileInfo fi(ConfigHandler().configFilePath());
+    return fi.dir().filePath(QStringLiteral("ocr-config.ini"));
+}
+
+class CyberShellFrame : public QFrame
+{
+public:
+    explicit CyberShellFrame(QWidget* parent = nullptr)
+      : QFrame(parent)
+    {}
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        if (!p.isActive()) {
+            return;
+        }
+        LiquidGlass::paintGlassWindowShell(
+          p, QRectF(rect()), 8.0, LiquidGlass::currentPalette());
+    }
+};
+
+class CyberHudCard : public QFrame
+{
+public:
+    explicit CyberHudCard(QWidget* parent = nullptr)
+      : QFrame(parent)
+    {}
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        if (!p.isActive()) {
+            return;
+        }
+        LiquidGlass::paintCyberCard(
+          p, QRectF(rect()), LiquidGlass::currentPalette(), 11.0);
+    }
+};
+
+class CyberNavButton : public QPushButton
+{
+public:
+    CyberNavButton(int idx, const QString& label, QWidget* parent = nullptr)
+      : QPushButton(parent)
+      , m_index(idx)
+      , m_label(label)
+    {
+        setCheckable(true);
+        setCursor(Qt::PointingHandCursor);
+        setFixedHeight(38);
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        if (!p.isActive()) {
+            return;
+        }
+        p.setRenderHint(QPainter::Antialiasing, true);
+
+        const auto pal = LiquidGlass::currentPalette();
+        const bool checked = isChecked();
+        const bool hovered = underMouse();
+        const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+
+        if (checked || hovered) {
+            QPainterPath path;
+            if (pal.isLiquid) {
+                path.addRoundedRect(r, 10.0, 10.0);
+            } else {
+                path = LiquidGlass::chamferedRectPath(r, 7.0);
+            }
+            if (checked) {
+                QLinearGradient g(r.topLeft(), r.bottomRight());
+                g.setColorAt(0.0, pal.accentSoft);
+                g.setColorAt(1.0,
+                             QColor(pal.accentSecondary.red(),
+                                    pal.accentSecondary.green(),
+                                    pal.accentSecondary.blue(),
+                                    pal.dark ? 34 : 20));
+                p.fillPath(path, g);
+                p.setPen(QPen(pal.isLiquid ? pal.rimTop : pal.accent, 1.0));
+                p.drawPath(path);
+
+                // Left luminous indicator pill
+                p.setPen(Qt::NoPen);
+                p.setBrush(QColor(pal.accent.red(),
+                                  pal.accent.green(),
+                                  pal.accent.blue(),
+                                  70));
+                p.drawRoundedRect(QRectF(2.0, 6.0, 5.0, r.height() - 12.0), 2.5, 2.5);
+                p.setBrush(pal.accent);
+                p.drawRoundedRect(QRectF(3.0, 8.0, 3.0, r.height() - 16.0), 1.5, 1.5);
+            } else {
+                p.fillPath(path, pal.hoverBg);
+            }
+        }
+
+        // Vector sci-fi icon
+        const QColor ink = checked ? pal.accent : pal.textSecondary;
+        p.setPen(QPen(ink, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(Qt::NoBrush);
+        const QPointF ic(22.0, r.center().y());
+        switch (m_index) {
+            case 0: // Concentric prism
+                p.drawEllipse(ic, 6.0, 6.0);
+                p.drawEllipse(ic, 2.2, 2.2);
+                break;
+            case 1: // Reticle crosshair
+                p.drawEllipse(ic, 5.5, 5.5);
+                p.drawLine(QPointF(ic.x() - 7.5, ic.y()), QPointF(ic.x() - 3.0, ic.y()));
+                p.drawLine(QPointF(ic.x() + 3.0, ic.y()), QPointF(ic.x() + 7.5, ic.y()));
+                p.drawLine(QPointF(ic.x(), ic.y() - 7.5), QPointF(ic.x(), ic.y() - 3.0));
+                p.drawLine(QPointF(ic.x(), ic.y() + 3.0), QPointF(ic.x(), ic.y() + 7.5));
+                break;
+            case 2: // Vector nib
+                p.drawPolygon(QPolygonF({ QPointF(ic.x() + 5.0, ic.y() - 5.0),
+                                          QPointF(ic.x() - 1.0, ic.y() + 5.0),
+                                          QPointF(ic.x() - 5.5, ic.y() + 5.5),
+                                          QPointF(ic.x() - 5.0, ic.y() + 1.0) }));
+                break;
+            case 3: // Pin diamond
+                p.drawPolygon(QPolygonF({ QPointF(ic.x(), ic.y() - 6.0),
+                                          QPointF(ic.x() + 5.5, ic.y()),
+                                          QPointF(ic.x(), ic.y() + 6.0),
+                                          QPointF(ic.x() - 5.5, ic.y()) }));
+                p.drawPoint(ic);
+                break;
+            case 4: // OCR brackets
+                p.drawPolyline(QPolygonF({ QPointF(ic.x() - 2.5, ic.y() - 5.5),
+                                           QPointF(ic.x() - 5.5, ic.y() - 5.5),
+                                           QPointF(ic.x() - 5.5, ic.y() + 5.5),
+                                           QPointF(ic.x() - 2.5, ic.y() + 5.5) }));
+                p.drawPolyline(QPolygonF({ QPointF(ic.x() + 2.5, ic.y() - 5.5),
+                                           QPointF(ic.x() + 5.5, ic.y() - 5.5),
+                                           QPointF(ic.x() + 5.5, ic.y() + 5.5),
+                                           QPointF(ic.x() + 2.5, ic.y() + 5.5) }));
+                p.drawLine(QPointF(ic.x() - 2.5, ic.y()),
+                           QPointF(ic.x() + 2.5, ic.y()));
+                break;
+            default: // Terminal key
+                p.drawRoundedRect(QRectF(ic.x() - 6.0, ic.y() - 5.0, 12.0, 10.0), 2.0, 2.0);
+                p.drawPolyline(QPolygonF({ QPointF(ic.x() - 3.0, ic.y() - 2.0),
+                                           QPointF(ic.x() - 0.5, ic.y()),
+                                           QPointF(ic.x() - 3.0, ic.y() + 2.0) }));
+                break;
+        }
+
+        // Label text
+        QFont tf(QStringLiteral("Microsoft YaHei UI"), 9);
+        tf.setWeight(checked ? QFont::DemiBold : QFont::Normal);
+        p.setFont(tf);
+        p.setPen(checked ? pal.textPrimary : pal.textSecondary);
+        p.drawText(QRectF(36.0, 0.0, r.width() - 68.0, r.height()),
+                   Qt::AlignVCenter | Qt::AlignLeft,
+                   m_label);
+
+        // Right monospace index
+        QFont mf(QStringLiteral("Consolas"), 8);
+        p.setFont(mf);
+        p.setPen(checked ? pal.accent : QColor(pal.textSecondary.red(),
+                                               pal.textSecondary.green(),
+                                               pal.textSecondary.blue(),
+                                               145));
+        p.drawText(QRectF(r.width() - 30.0, 0.0, 20.0, r.height()),
+                   Qt::AlignVCenter | Qt::AlignRight,
+                   QStringLiteral("0%1").arg(m_index + 1));
+    }
+
+private:
+    int m_index{ 0 };
+    QString m_label;
+};
+
+class CyberToggleSwitch : public QCheckBox
+{
+public:
+    explicit CyberToggleSwitch(QWidget* parent = nullptr)
+      : QCheckBox(parent)
+    {
+        setFixedSize(46, 24);
+        setCursor(Qt::PointingHandCursor);
+    }
+
+protected:
+    bool hitButton(const QPoint& pos) const override
+    {
+        return rect().contains(pos);
+    }
+
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        if (!p.isActive()) {
+            return;
+        }
+        p.setRenderHint(QPainter::Antialiasing, true);
+
+        const auto pal = LiquidGlass::currentPalette();
+        const bool on = isChecked();
+        const QRectF track = QRectF(rect()).adjusted(2.0, 2.0, -2.0, -2.0);
+
+        if (on) {
+            // Outer neon halo
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(pal.accent.red(),
+                              pal.accent.green(),
+                              pal.accent.blue(),
+                              underMouse() ? 78 : 48));
+            p.drawRoundedRect(track.adjusted(-2.0, -2.0, 2.0, 2.0), 12.0, 12.0);
+
+            QLinearGradient tg(track.topLeft(), track.topRight());
+            tg.setColorAt(0.0, pal.accent);
+            tg.setColorAt(1.0, pal.accentSecondary);
+            p.setPen(QPen(pal.accentHover, 1.0));
+            p.setBrush(tg);
+        } else {
+            p.setPen(QPen(pal.cardBorder, 1.0));
+            p.setBrush(pal.dark ? QColor(8, 12, 24, underMouse() ? 220 : 185)
+                                : QColor(200, 215, 238, underMouse() ? 190 : 150));
+        }
+        p.drawRoundedRect(track, 10.0, 10.0);
+
+        const qreal knobSize = 14.0;
+        const qreal knobX = on ? (width() - knobSize - 5.0) : 5.0;
+        const qreal knobY = (height() - knobSize) * 0.5;
+        const QRectF knobRect(knobX, knobY, knobSize, knobSize);
+
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(0, 0, 0, 80));
+        p.drawEllipse(knobRect.translated(0.0, 1.0));
+
+        p.setPen(QPen(QColor(255, 255, 255, 230), 0.8));
+        p.setBrush(QColor(246, 251, 255));
+        p.drawEllipse(knobRect);
+
+        // Micro cyber core inside knob when ON
+        if (on) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(pal.accent);
+            p.drawEllipse(knobRect.adjusted(4.5, 4.5, -4.5, -4.5));
+        }
+    }
+};
+
+class CyberThemeCard : public QPushButton
+{
+public:
+    CyberThemeCard(LiquidGlass::ThemeMode mode,
+                   const QString& title,
+                   const QString& tag,
+                   QWidget* parent = nullptr)
+      : QPushButton(parent)
+      , m_mode(mode)
+      , m_title(title)
+      , m_tag(tag)
+    {
+        setCheckable(true);
+        setCursor(Qt::PointingHandCursor);
+        setFixedHeight(74);
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        if (!p.isActive()) {
+            return;
+        }
+        p.setRenderHint(QPainter::Antialiasing, true);
+
+        const auto activePal = LiquidGlass::currentPalette();
+        const auto cardPal = LiquidGlass::paletteForTheme(m_mode);
+        const bool selected = isChecked();
+        const QRectF r = QRectF(rect()).adjusted(1.5, 1.5, -1.5, -1.5);
+        QPainterPath path;
+        if (cardPal.isLiquid) {
+            path.addRoundedRect(r, 12.0, 12.0);
+        } else {
+            path = LiquidGlass::chamferedRectPath(r, 9.0);
+        }
+
+        if (selected) {
+            p.setPen(QPen(QColor(cardPal.accent.red(),
+                                 cardPal.accent.green(),
+                                 cardPal.accent.blue(),
+                                 95),
+                          3.5));
+            p.setBrush(Qt::NoBrush);
+            p.drawPath(path);
+        }
+
+        // Mini preview fill inside card
+        QLinearGradient bg(r.topLeft(), r.bottomRight());
+        bg.setColorAt(0.0, cardPal.glassTop);
+        bg.setColorAt(1.0, cardPal.glassBottom);
+        p.fillPath(path, bg);
+
+        if (cardPal.isLiquid) {
+            p.save();
+            p.setClipPath(path);
+            QRectF gloss(r.left(), r.top(), r.width(), r.height() * 0.44);
+            QLinearGradient gGrad(gloss.topLeft(), gloss.bottomLeft());
+            gGrad.setColorAt(0.0, cardPal.specularArc);
+            gGrad.setColorAt(1.0, Qt::transparent);
+            p.fillRect(gloss, gGrad);
+            p.restore();
+        }
+
+        p.setPen(QPen(selected ? cardPal.accent
+                               : (underMouse() ? activePal.accentHover
+                                               : activePal.cardBorder),
+                      selected ? 1.6 : 1.0));
+        p.setBrush(Qt::NoBrush);
+        p.drawPath(path);
+
+        // Mini neon spectrum preview strip inside card
+        const QRectF bar(r.left() + 12.0, r.top() + 12.0, r.width() - 24.0, 5.0);
+        QLinearGradient barGrad(bar.topLeft(), bar.topRight());
+        barGrad.setColorAt(0.0, cardPal.accent);
+        barGrad.setColorAt(1.0, cardPal.accentSecondary);
+        p.setPen(Qt::NoPen);
+        p.setBrush(barGrad);
+        p.drawRoundedRect(bar, 2.5, 2.5);
+
+        QFont tf(QStringLiteral("Microsoft YaHei UI"), 9);
+        tf.setBold(true);
+        p.setFont(tf);
+        p.setPen(cardPal.textPrimary);
+        p.drawText(QRectF(r.left() + 12.0, r.top() + 25.0, r.width() - 24.0, 20.0),
+                   Qt::AlignLeft | Qt::AlignVCenter,
+                   m_title);
+
+        QFont mf(QStringLiteral("Consolas"), 8);
+        p.setFont(mf);
+        p.setPen(selected ? cardPal.accent : cardPal.textSecondary);
+        p.drawText(QRectF(r.left() + 12.0, r.top() + 46.0, r.width() - 24.0, 16.0),
+                   Qt::AlignLeft | Qt::AlignVCenter,
+                   m_tag);
+    }
+
+private:
+    LiquidGlass::ThemeMode m_mode;
+    QString m_title;
+    QString m_tag;
+};
+
+} // namespace
 
 ConfigWindow::ConfigWindow(QWidget* parent)
   : QWidget(parent)
 {
-    // We wrap QTabWidget in a QWidget because of a Qt bug
-    auto* layout = new QVBoxLayout(this);
-    m_tabWidget = new QTabWidget(this);
-    m_tabWidget->tabBar()->setUsesScrollButtons(false);
-#if defined(Q_OS_MACOS)
-    // Fix Qt6 macOS bug where tab pane content renders behind the tab bar
-    m_tabWidget->setStyleSheet(
-      "QTabWidget::pane { border-top: 2px solid palette(mid); }");
-#endif
-    layout->addWidget(m_tabWidget);
-
     setAttribute(Qt::WA_DeleteOnClose);
+    setAttribute(Qt::WA_TranslucentBackground);
+    setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
     setWindowIcon(QIcon(GlobalValues::iconPath()));
-    setWindowTitle(tr("Configuration"));
+    setWindowTitle(QStringLiteral("偏好设置 - AuraPin 极光贴图"));
+    resize(840, 600);
+    setMinimumSize(720, 500);
+
+    setupUi();
+    loadAllValues();
+    applyTheme();
+    selectNavIndex(0);
 
     connect(ConfigHandler::getInstance(),
             &ConfigHandler::fileChanged,
             this,
-            &ConfigWindow::updateChildren);
-
-    QColor background = this->palette().window().color();
-    bool isDark = ColorUtils::colorIsDark(background);
-    QString modifier =
-      isDark ? PathInfo::whiteIconPath() : PathInfo::blackIconPath();
-
-    // general
-    m_generalConfig = new GeneralConf();
-    m_generalConfigTab = new QWidget();
-    auto* generalConfigLayout = new QVBoxLayout(m_generalConfigTab);
-    m_generalConfigTab->setLayout(generalConfigLayout);
-    generalConfigLayout->addWidget(m_generalConfig);
-    m_tabWidget->addTab(
-      m_generalConfigTab, QIcon(modifier + "config.svg"), tr("General"));
-
-    // visuals
-    m_visuals = new VisualsEditor();
-    m_visualsTab = new QWidget();
-    auto* visualsLayout = new QVBoxLayout(m_visualsTab);
-    m_visualsTab->setLayout(visualsLayout);
-    visualsLayout->addWidget(m_visuals);
-    m_tabWidget->addTab(
-      m_visualsTab, QIcon(modifier + "graphics.svg"), tr("Interface"));
-
-    // filename
-    m_filenameEditor = new FileNameEditor();
-    m_filenameEditorTab = new QWidget();
-    auto* filenameEditorLayout = new QVBoxLayout(m_filenameEditorTab);
-    m_filenameEditorTab->setLayout(filenameEditorLayout);
-    filenameEditorLayout->addWidget(m_filenameEditor);
-    m_tabWidget->addTab(m_filenameEditorTab,
-                        QIcon(modifier + "name_edition.svg"),
-                        tr("Filename Editor"));
-
-    // shortcuts
-    m_shortcuts = new ShortcutsWidget();
-    m_shortcutsTab = new QWidget();
-    auto* shortcutsLayout = new QVBoxLayout(m_shortcutsTab);
-    m_shortcutsTab->setLayout(shortcutsLayout);
-    shortcutsLayout->addWidget(m_shortcuts);
-    m_tabWidget->addTab(
-      m_shortcutsTab, QIcon(modifier + "shortcut.svg"), tr("Shortcuts"));
-
-    // connect update sigslots
-    connect(this,
-            &ConfigWindow::updateChildren,
-            m_filenameEditor,
-            &FileNameEditor::updateComponents);
-    connect(this,
-            &ConfigWindow::updateChildren,
-            m_visuals,
-            &VisualsEditor::updateComponents);
-    connect(this,
-            &ConfigWindow::updateChildren,
-            m_generalConfig,
-            &GeneralConf::updateComponents);
-
-    // Error indicator (this must come last)
-    initErrorIndicator(m_visualsTab, m_visuals);
-    initErrorIndicator(m_filenameEditorTab, m_filenameEditor);
-    initErrorIndicator(m_generalConfigTab, m_generalConfig);
-    initErrorIndicator(m_shortcutsTab, m_shortcuts);
+            &ConfigWindow::loadAllValues);
 }
 
-void ConfigWindow::keyPressEvent(QKeyEvent* e)
+void ConfigWindow::setupUi()
 {
-    if (e->key() == Qt::Key_Escape) {
-        close();
+    auto* root = new QVBoxLayout(this);
+    root->setContentsMargins(0, 0, 0, 0);
+
+    m_shell = new CyberShellFrame(this);
+    m_shell->setObjectName(QStringLiteral("GlassConfigShell"));
+    root->addWidget(m_shell);
+
+    auto* shellLayout = new QHBoxLayout(m_shell);
+    shellLayout->setContentsMargins(0, 0, 0, 0);
+    shellLayout->setSpacing(0);
+
+    // Left navigation rail
+    m_navPane = new QWidget(m_shell);
+    m_navPane->setObjectName(QStringLiteral("GlassNavPane"));
+    m_navPane->setFixedWidth(208);
+    m_navPane->installEventFilter(this);
+    auto* navLayout = new QVBoxLayout(m_navPane);
+    navLayout->setContentsMargins(14, 18, 12, 16);
+    navLayout->setSpacing(6);
+
+    auto* brandBox = new QHBoxLayout();
+    brandBox->setSpacing(10);
+    auto* iconLbl = new QLabel(m_navPane);
+    iconLbl->setPixmap(QIcon(GlobalValues::iconPath()).pixmap(28, 28));
+    auto* titleCol = new QVBoxLayout();
+    titleCol->setSpacing(2);
+    auto* appTitle = new QLabel(QStringLiteral("AuraPin"), m_navPane);
+    appTitle->setObjectName(QStringLiteral("NavTitle"));
+    m_subTitleLabel = new QLabel(QStringLiteral("极光贴图 · 液态玻璃版"), m_navPane);
+    m_subTitleLabel->setObjectName(QStringLiteral("NavSubtitle"));
+    titleCol->addWidget(appTitle);
+    titleCol->addWidget(m_subTitleLabel);
+    brandBox->addWidget(iconLbl);
+    brandBox->addLayout(titleCol);
+    brandBox->addStretch();
+    navLayout->addLayout(brandBox);
+    navLayout->addSpacing(16);
+
+    const QStringList navItems = {
+        QStringLiteral("常规与外观"),
+        QStringLiteral("截图与吸附"),
+        QStringLiteral("标注默认"),
+        QStringLiteral("贴图管理"),
+        QStringLiteral("文字识别 (OCR)"),
+        QStringLiteral("快捷键与系统")
+    };
+    for (int i = 0; i < navItems.size(); ++i) {
+        auto* btn = new CyberNavButton(i, navItems.at(i), m_navPane);
+        connect(btn, &QPushButton::clicked, this, [this, i]() {
+            selectNavIndex(i);
+        });
+        navLayout->addWidget(btn);
+        m_navButtons.append(btn);
     }
+    navLayout->addStretch();
+
+    m_navFooterLabel = new QLabel(
+      QStringLiteral("● 本地离线运行 · 零联网零遥测"), m_navPane);
+    m_navFooterLabel->setObjectName(QStringLiteral("NavStatusFooter"));
+    navLayout->addWidget(m_navFooterLabel);
+
+    // Right content column
+    auto* rightPane = new QWidget(m_shell);
+    auto* rightLayout = new QVBoxLayout(rightPane);
+    rightLayout->setContentsMargins(0, 0, 0, 0);
+    rightLayout->setSpacing(0);
+
+    m_dragArea = new QWidget(rightPane);
+    m_dragArea->setFixedHeight(44);
+    m_dragArea->installEventFilter(this);
+    auto* hdrLayout = new QHBoxLayout(m_dragArea);
+    hdrLayout->setContentsMargins(20, 8, 14, 4);
+
+    m_telemetryLabel = new QLabel(
+      QStringLiteral("SYS.01 // GENERAL & APPEARANCE"), m_dragArea);
+    m_telemetryLabel->setObjectName(QStringLiteral("TelemetryTitle"));
+    hdrLayout->addWidget(m_telemetryLabel);
+    hdrLayout->addStretch();
+
+    auto* minBtn = new QPushButton(QStringLiteral("—"), m_dragArea);
+    minBtn->setProperty("winCtrl", true);
+    minBtn->setFixedSize(28, 28);
+    connect(minBtn, &QPushButton::clicked, this, &QWidget::showMinimized);
+
+    auto* closeBtn = new QPushButton(QStringLiteral("×"), m_dragArea);
+    closeBtn->setObjectName(QStringLiteral("CloseBtn"));
+    closeBtn->setFixedSize(28, 28);
+    connect(closeBtn, &QPushButton::clicked, this, &QWidget::close);
+
+    hdrLayout->addWidget(minBtn);
+    hdrLayout->addWidget(closeBtn);
+    rightLayout->addWidget(m_dragArea);
+
+    m_stack = new QStackedWidget(rightPane);
+    m_pageScrolls.clear();
+    m_pageScrolls.append(wrapInScrollArea(buildGeneralPage()));
+    m_pageScrolls.append(wrapInScrollArea(buildCapturePage()));
+    m_pageScrolls.append(wrapInScrollArea(buildAnnotationPage()));
+    m_pageScrolls.append(wrapInScrollArea(buildPinPage()));
+    m_pageScrolls.append(wrapInScrollArea(buildOcrPage()));
+    m_pageScrolls.append(wrapInScrollArea(buildAboutPage()));
+    for (QScrollArea* sa : m_pageScrolls) {
+        m_stack->addWidget(sa);
+    }
+
+    rightLayout->addWidget(m_stack, 1);
+
+    auto* vSep = new QFrame(m_shell);
+    vSep->setObjectName(QStringLiteral("GlassVerticalDivider"));
+    vSep->setFixedWidth(1);
+
+    shellLayout->addWidget(m_navPane);
+    shellLayout->addWidget(vSep);
+    shellLayout->addWidget(rightPane, 1);
 }
 
-void ConfigWindow::initErrorIndicator(QWidget* tab, QWidget* widget)
+QScrollArea* ConfigWindow::wrapInScrollArea(QWidget* content)
 {
-    auto* label = new QLabel(tab);
-    auto* btnResolve = new QPushButton(tr("Resolve"), tab);
-    auto* btnLayout = new QHBoxLayout();
+    auto* scroll = new QScrollArea(m_stack);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->viewport()->setAutoFillBackground(false);
+    scroll->viewport()->setStyleSheet(QStringLiteral("background: transparent;"));
+    if (content) {
+        content->setAutoFillBackground(false);
+        content->setAttribute(Qt::WA_NoSystemBackground, false);
+        scroll->setWidget(content);
+    }
+    return scroll;
+}
 
-    // Set up label
-    label->setText(tr(
-      "<b>Configuration file has errors. Resolve them before continuing.</b>"));
-    label->setStyleSheet(QStringLiteral(":disabled { color: %1; }")
-                           .arg(qApp->palette().color(QPalette::Text).name()));
-    label->setVisible(ConfigHandler().hasError());
+QFrame* ConfigWindow::makeCard(const QString& tag,
+                               const QString& title,
+                               const QString& subtitle)
+{
+    auto* card = new CyberHudCard();
+    auto* l = new QVBoxLayout(card);
+    l->setContentsMargins(18, 14, 18, 15);
+    l->setSpacing(10);
 
-    // Set up "Show errors" button
-    btnResolve->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
-    btnLayout->addWidget(btnResolve);
-    btnResolve->setVisible(ConfigHandler().hasError());
+    auto* topRow = new QHBoxLayout();
+    topRow->setSpacing(8);
+    auto* t = new QLabel(title, card);
+    t->setProperty("cardTitle", true);
+    auto* tagLbl = new QLabel(tag, card);
+    tagLbl->setProperty("cardTag", true);
+    topRow->addWidget(t);
+    topRow->addStretch();
+    topRow->addWidget(tagLbl);
+    l->addLayout(topRow);
 
-    widget->setEnabled(!ConfigHandler().hasError());
+    if (!subtitle.isEmpty()) {
+        auto* s = new QLabel(subtitle, card);
+        s->setProperty("cardDesc", true);
+        s->setWordWrap(true);
+        l->addWidget(s);
+    }
+    m_cards.append(card);
+    return card;
+}
 
-    // Add label and button to the parent widget's layout
-    auto* layout = static_cast<QBoxLayout*>(tab->layout());
-    if (layout != nullptr) {
-        layout->insertWidget(0, label);
-        layout->insertLayout(1, btnLayout);
-    } else {
-        widget->layout()->addWidget(label);
-        widget->layout()->addWidget(btnResolve);
+QWidget* ConfigWindow::makeSwitchRow(const QString& title,
+                                     const QString& desc,
+                                     QCheckBox** outCheck)
+{
+    auto* row = new QWidget();
+    auto* h = new QHBoxLayout(row);
+    h->setContentsMargins(0, 2, 0, 2);
+    h->setSpacing(12);
+
+    auto* textCol = new QVBoxLayout();
+    textCol->setSpacing(2);
+    auto* t = new QLabel(title, row);
+    t->setProperty("rowTitle", true);
+    textCol->addWidget(t);
+    if (!desc.isEmpty()) {
+        auto* d = new QLabel(desc, row);
+        d->setProperty("rowDesc", true);
+        d->setWordWrap(true);
+        textCol->addWidget(d);
     }
 
-    // Sigslots
-    connect(
-      ConfigHandler::getInstance(), &ConfigHandler::error, widget, [=, this]() {
-          widget->setEnabled(false);
-          label->show();
-          btnResolve->show();
-      });
-    connect(ConfigHandler::getInstance(),
-            &ConfigHandler::errorResolved,
-            widget,
-            [=]() {
-                widget->setEnabled(true);
-                label->hide();
-                btnResolve->hide();
-            });
-    connect(btnResolve, &QPushButton::clicked, this, [this]() {
-        ConfigResolver().exec();
+    auto* chk = new CyberToggleSwitch(row);
+    *outCheck = chk;
+
+    h->addLayout(textCol, 1);
+    h->addWidget(chk, 0, Qt::AlignVCenter);
+    return row;
+}
+
+QWidget* ConfigWindow::buildGeneralPage()
+{
+    auto* page = new QWidget();
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(18, 4, 20, 20);
+    layout->setSpacing(14);
+
+    // 1. Overall Liquid Glass + Cyber theme cards (2x2 grid)
+    auto* themeCard = makeCard(
+      QStringLiteral("THEME // 01"),
+      QStringLiteral("整体液态玻璃与外观主题"),
+      QStringLiteral("Windows 11 原生 GPU 亚克力实时混色：默认启用高通透「液态玻璃」，同时保留赛博系列"));
+    auto* themeGrid = new QGridLayout();
+    themeGrid->setSpacing(10);
+    m_themeLiquidDarkBtn = new CyberThemeCard(
+      LiquidGlass::ThemeMode::LiquidDark,
+      QStringLiteral("深邃液态玻璃 (默认)"),
+      QStringLiteral("LIQUID GLASS DARK · 烟熏高透"),
+      themeCard);
+    m_themeLiquidLightBtn = new CyberThemeCard(
+      LiquidGlass::ThemeMode::LiquidLight,
+      QStringLiteral("通透液态玻璃"),
+      QStringLiteral("LIQUID GLASS LIGHT · 冰晶高透"),
+      themeCard);
+    m_themeCyberBtn = new CyberThemeCard(
+      LiquidGlass::ThemeMode::CyberNeon,
+      QStringLiteral("霓虹赛博"),
+      QStringLiteral("NEON CYAN · PURPLE HUD"),
+      themeCard);
+    m_themeQuantumBtn = new CyberThemeCard(
+      LiquidGlass::ThemeMode::QuantumIndigo,
+      QStringLiteral("量子深空"),
+      QStringLiteral("QUANTUM INDIGO HUD"),
+      themeCard);
+
+    themeGrid->addWidget(m_themeLiquidDarkBtn, 0, 0);
+    themeGrid->addWidget(m_themeLiquidLightBtn, 0, 1);
+    themeGrid->addWidget(m_themeCyberBtn, 1, 0);
+    themeGrid->addWidget(m_themeQuantumBtn, 1, 1);
+
+    auto bindTheme = [this](QPushButton* b, LiquidGlass::ThemeMode mode) {
+        connect(b, &QPushButton::clicked, this, [this, mode]() {
+            LiquidGlass::setThemeMode(mode);
+            applyTheme();
+            loadAllValues();
+        });
+    };
+    bindTheme(m_themeLiquidDarkBtn, LiquidGlass::ThemeMode::LiquidDark);
+    bindTheme(m_themeLiquidLightBtn, LiquidGlass::ThemeMode::LiquidLight);
+    bindTheme(m_themeCyberBtn, LiquidGlass::ThemeMode::CyberNeon);
+    bindTheme(m_themeQuantumBtn, LiquidGlass::ThemeMode::QuantumIndigo);
+    static_cast<QVBoxLayout*>(themeCard->layout())->addLayout(themeGrid);
+    layout->addWidget(themeCard);
+
+    // 2. Startup & behavior card
+    auto* baseCard =
+      makeCard(QStringLiteral("SYS // 02"), QStringLiteral("启动与驻留控制"));
+    auto* baseLay = static_cast<QVBoxLayout*>(baseCard->layout());
+    baseLay->addWidget(makeSwitchRow(
+      QStringLiteral("开机自动启动"),
+      QStringLiteral("登录 Windows 后自动在后台准备全局截图与贴图热键"),
+      &m_startupCheck));
+    baseLay->addWidget(makeSwitchRow(
+      QStringLiteral("空闲时保持托盘常驻"),
+      QStringLiteral("关闭后将在没有贴图和剪贴板托管时自动退出后台进程"),
+      &m_keepTrayCheck));
+    baseLay->addWidget(makeSwitchRow(
+      QStringLiteral("显示桌面通知"),
+      QStringLiteral("保存截图或静默 OCR 完成时弹出系统通知提示"),
+      &m_desktopNotifyCheck));
+    baseLay->addWidget(makeSwitchRow(
+      QStringLiteral("显示液态玻璃轻反馈提示（Toast）"),
+      QStringLiteral("复制截图、保存文件或吸管取色时在屏幕底部弹出轻量玻璃提示"),
+      &m_toastCheck));
+
+    connect(m_startupCheck, &QCheckBox::toggled, this, [this](bool on) {
+        if (!m_loading) {
+            ConfigHandler().setStartupLaunch(on);
+        }
     });
+    connect(m_keepTrayCheck, &QCheckBox::toggled, this, [this](bool on) {
+        if (!m_loading) {
+            ConfigHandler().setAutoCloseIdleDaemon(!on);
+        }
+    });
+    connect(m_desktopNotifyCheck, &QCheckBox::toggled, this, [this](bool on) {
+        if (!m_loading) {
+            ConfigHandler().setShowDesktopNotification(on);
+        }
+    });
+    connect(m_toastCheck, &QCheckBox::toggled, this, [this](bool on) {
+        if (!m_loading) {
+            GlassToast::setEnabled(on);
+        }
+    });
+    layout->addWidget(baseCard);
+
+    // 3. Save path & localized filename template card
+    auto* saveCard = makeCard(
+      QStringLiteral("IO // 03"),
+      QStringLiteral("保存路径与中文命名模板"),
+      QStringLiteral("一键套用中文命名预设或点击占位符标签自由拼接输出格式"));
+    auto* saveLay = static_cast<QVBoxLayout*>(saveCard->layout());
+
+    auto* pathRow = new QHBoxLayout();
+    m_savePathEdit = new QLineEdit(saveCard);
+    auto* browseBtn = new QPushButton(QStringLiteral("更改目录..."), saveCard);
+    browseBtn->setProperty("actionPill", true);
+    browseBtn->setFixedHeight(32);
+    connect(browseBtn, &QPushButton::clicked, this, [this]() {
+        const QString dir = QFileDialog::getExistingDirectory(
+          this, QStringLiteral("选择截图保存目录"), m_savePathEdit->text());
+        if (!dir.isEmpty()) {
+            m_savePathEdit->setText(QDir::toNativeSeparators(dir));
+            ConfigHandler().setSavePath(dir);
+        }
+    });
+    connect(m_savePathEdit, &QLineEdit::editingFinished, this, [this]() {
+        if (!m_loading && !m_savePathEdit->text().trimmed().isEmpty()) {
+            ConfigHandler().setSavePath(m_savePathEdit->text().trimmed());
+        }
+    });
+    pathRow->addWidget(m_savePathEdit, 1);
+    pathRow->addWidget(browseBtn);
+    saveLay->addLayout(pathRow);
+
+    saveLay->addWidget(makeSwitchRow(
+      QStringLiteral("使用固定路径静默保存"),
+      QStringLiteral("点击保存或按 Ctrl+S 时直接写入上方目录，不再弹出保存对话框"),
+      &m_fixedPathCheck));
+    connect(m_fixedPathCheck, &QCheckBox::toggled, this, [this](bool on) {
+        if (!m_loading) {
+            ConfigHandler().setSavePathFixed(on);
+        }
+    });
+
+    auto* extRow = new QHBoxLayout();
+    auto* extLbl = new QLabel(QStringLiteral("默认导出格式"), saveCard);
+    extLbl->setProperty("rowTitle", true);
+    m_extCombo = new QComboBox(saveCard);
+    m_extCombo->addItems(
+      { QStringLiteral("png"), QStringLiteral("jpg"), QStringLiteral("webp"), QStringLiteral("bmp") });
+    connect(m_extCombo,
+            &QComboBox::currentTextChanged,
+            this,
+            [this](const QString& fmt) {
+                if (!m_loading) {
+                    ConfigHandler().setSaveAsFileExtension(fmt);
+                }
+            });
+    extRow->addWidget(extLbl);
+    extRow->addStretch();
+    extRow->addWidget(m_extCombo);
+    saveLay->addLayout(extRow);
+
+    auto* presetRow = new QHBoxLayout();
+    presetRow->setSpacing(6);
+    auto addPreset = [&](const QString& label, const QString& pat) {
+        auto* btn = new QPushButton(label, saveCard);
+        btn->setProperty("chipBtn", true);
+        btn->setCursor(Qt::PointingHandCursor);
+        connect(btn, &QPushButton::clicked, this, [this, pat]() {
+            m_patternEdit->setText(pat);
+            ConfigHandler().setFilenamePattern(pat);
+            m_patternPreviewLabel->setText(
+              QStringLiteral("实时预览：%1")
+                .arg(FileNameHandler().parseFilename(pat)));
+        });
+        presetRow->addWidget(btn);
+    };
+    addPreset(QStringLiteral("标准日期时间"), QStringLiteral("%Y-%m-%d_%H-%M-%S"));
+    addPreset(QStringLiteral("紧凑时间戳"), QStringLiteral("%Y%m%d_%H%M%S"));
+    addPreset(QStringLiteral("中文前缀"), QStringLiteral("截图_%Y-%m-%d_%H-%M-%S"));
+    presetRow->addStretch();
+    saveLay->addLayout(presetRow);
+
+    auto* tokenRow = new QHBoxLayout();
+    tokenRow->setSpacing(5);
+    const QList<QPair<QString, QString>> tokens = {
+        { QStringLiteral("年"), QStringLiteral("%Y") },
+        { QStringLiteral("月"), QStringLiteral("%m") },
+        { QStringLiteral("日"), QStringLiteral("%d") },
+        { QStringLiteral("时"), QStringLiteral("%H") },
+        { QStringLiteral("分"), QStringLiteral("%M") },
+        { QStringLiteral("秒"), QStringLiteral("%S") },
+    };
+    for (const auto& tk : tokens) {
+        auto* btn = new QPushButton(tk.first, saveCard);
+        btn->setProperty("chipBtn", true);
+        btn->setCursor(Qt::PointingHandCursor);
+        connect(btn, &QPushButton::clicked, this, [this, code = tk.second]() {
+            m_patternEdit->insert(code);
+            const QString pat = m_patternEdit->text();
+            ConfigHandler().setFilenamePattern(pat);
+            m_patternPreviewLabel->setText(
+              QStringLiteral("实时预览：%1")
+                .arg(FileNameHandler().parseFilename(pat)));
+        });
+        tokenRow->addWidget(btn);
+    }
+    tokenRow->addStretch();
+    saveLay->addLayout(tokenRow);
+
+    m_patternEdit = new QLineEdit(saveCard);
+    connect(m_patternEdit, &QLineEdit::textChanged, this, [this](const QString& pat) {
+        m_patternPreviewLabel->setText(
+          QStringLiteral("实时预览：%1")
+            .arg(FileNameHandler().parseFilename(pat)));
+        if (!m_loading && !pat.trimmed().isEmpty()) {
+            ConfigHandler().setFilenamePattern(pat);
+        }
+    });
+    saveLay->addWidget(m_patternEdit);
+
+    m_patternPreviewLabel = new QLabel(saveCard);
+    m_patternPreviewLabel->setProperty("rowDesc", true);
+    saveLay->addWidget(m_patternPreviewLabel);
+
+    layout->addWidget(saveCard);
+    layout->addStretch();
+    return page;
+}
+
+QWidget* ConfigWindow::buildCapturePage()
+{
+    auto* page = new QWidget();
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(18, 4, 20, 20);
+    layout->setSpacing(14);
+
+    auto* maskCard = makeCard(
+      QStringLiteral("CAP // 04"),
+      QStringLiteral("选区遮罩与视觉辅助"),
+      QStringLiteral("调节截图时选区外暗化浓度与高清取色放大镜"));
+    auto* mLay = static_cast<QVBoxLayout*>(maskCard->layout());
+
+    auto* opRow = new QHBoxLayout();
+    auto* opLbl = new QLabel(QStringLiteral("遮罩暗化不透明度"), maskCard);
+    opLbl->setProperty("rowTitle", true);
+    m_opacitySlider = new QSlider(Qt::Horizontal, maskCard);
+    m_opacitySlider->setRange(60, 185);
+    m_opacityValueLabel = new QLabel(maskCard);
+    m_opacityValueLabel->setProperty("monoBadge", true);
+    m_opacityValueLabel->setFixedWidth(48);
+    m_opacityValueLabel->setAlignment(Qt::AlignCenter);
+    connect(m_opacitySlider, &QSlider::valueChanged, this, [this](int val) {
+        m_opacityValueLabel->setText(
+          QStringLiteral("%1%").arg(qRound(val * 100.0 / 255.0)));
+        if (!m_loading) {
+            ConfigHandler().setContrastOpacity(val);
+        }
+    });
+    opRow->addWidget(opLbl);
+    opRow->addSpacing(12);
+    opRow->addWidget(m_opacitySlider, 1);
+    opRow->addWidget(m_opacityValueLabel);
+    mLay->addLayout(opRow);
+
+    mLay->addWidget(makeSwitchRow(
+      QStringLiteral("显示像素级高清放大镜"),
+      QStringLiteral("悬停与拖拉选区时实时放大中心像素并支持 Shift/C/P 取色"),
+      &m_magnifierCheck));
+    mLay->addWidget(makeSwitchRow(
+      QStringLiteral("双击选区直接复制并完成"),
+      QStringLiteral("在选区内部双击左键立即写入剪贴板并结束截图"),
+      &m_doubleClickCopyCheck));
+    mLay->addWidget(makeSwitchRow(
+      QStringLiteral("默认显示左下角 F1 快捷键提示卡"),
+      QStringLiteral("熟悉快捷键后可关闭默认展示，随时按 F1 呼出"),
+      &m_showHelpCheck));
+
+    auto* undoRow = new QHBoxLayout();
+    auto* undoLbl = new QLabel(QStringLiteral("最大撤销步数限制"), maskCard);
+    undoLbl->setProperty("rowTitle", true);
+    m_undoLimitSpin = new QSpinBox(maskCard);
+    m_undoLimitSpin->setRange(20, 200);
+    connect(m_undoLimitSpin,
+            qOverload<int>(&QSpinBox::valueChanged),
+            this,
+            [this](int v) {
+                if (!m_loading) {
+                    ConfigHandler().setUndoLimit(v);
+                }
+            });
+    undoRow->addWidget(undoLbl);
+    undoRow->addStretch();
+    undoRow->addWidget(m_undoLimitSpin);
+    mLay->addLayout(undoRow);
+
+    connect(m_magnifierCheck, &QCheckBox::toggled, this, [this](bool on) {
+        if (!m_loading) {
+            ConfigHandler().setShowMagnifier(on);
+        }
+    });
+    connect(m_doubleClickCopyCheck, &QCheckBox::toggled, this, [this](bool on) {
+        if (!m_loading) {
+            ConfigHandler().setCopyOnDoubleClick(on);
+        }
+    });
+    connect(m_showHelpCheck, &QCheckBox::toggled, this, [this](bool on) {
+        if (!m_loading) {
+            ConfigHandler().setShowHelp(on);
+        }
+    });
+
+    layout->addWidget(maskCard);
+    layout->addStretch();
+    return page;
+}
+
+QWidget* ConfigWindow::buildAnnotationPage()
+{
+    auto* page = new QWidget();
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(18, 4, 20, 20);
+    layout->setSpacing(14);
+
+    auto* defCard = makeCard(
+      QStringLiteral("DRAW // 05"),
+      QStringLiteral("标注工具默认样式"),
+      QStringLiteral("设置启动截图时默认采用的描边颜色、高亮边框色与画笔粗细"));
+    auto* dLay = static_cast<QVBoxLayout*>(defCard->layout());
+
+    auto* thickRow = new QHBoxLayout();
+    auto* thLbl = new QLabel(QStringLiteral("默认线条粗细"), defCard);
+    thLbl->setProperty("rowTitle", true);
+    m_thicknessSlider = new QSlider(Qt::Horizontal, defCard);
+    m_thicknessSlider->setRange(1, 24);
+    m_thicknessValueLabel = new QLabel(defCard);
+    m_thicknessValueLabel->setProperty("monoBadge", true);
+    m_thicknessValueLabel->setFixedWidth(52);
+    m_thicknessValueLabel->setAlignment(Qt::AlignCenter);
+    connect(m_thicknessSlider, &QSlider::valueChanged, this, [this](int val) {
+        m_thicknessValueLabel->setText(QStringLiteral("%1 px").arg(val));
+        if (!m_loading) {
+            ConfigHandler().setDrawThickness(val);
+        }
+    });
+    thickRow->addWidget(thLbl);
+    thickRow->addSpacing(12);
+    thickRow->addWidget(m_thicknessSlider, 1);
+    thickRow->addWidget(m_thicknessValueLabel);
+    dLay->addLayout(thickRow);
+
+    const QList<QColor> drawPresets = {
+        QColor(0x00, 0xF0, 0xFF),
+        QColor(0xF5, 0x3F, 0x3F),
+        QColor(0xFF, 0x7D, 0x00),
+        QColor(0xFF, 0xC7, 0x00),
+        QColor(0x00, 0xE6, 0x76),
+        QColor(0xB0, 0x26, 0xFF),
+        QColor(0x18, 0x1A, 0x1E),
+        QColor(0xFF, 0xFF, 0xFF),
+    };
+
+    auto* drawRow = new QHBoxLayout();
+    auto* drLbl = new QLabel(QStringLiteral("默认标注主色"), defCard);
+    drLbl->setProperty("rowTitle", true);
+    drawRow->addWidget(drLbl);
+    drawRow->addStretch();
+    for (const QColor& c : drawPresets) {
+        auto* sw = new QPushButton(defCard);
+        sw->setFixedSize(22, 22);
+        sw->setCursor(Qt::PointingHandCursor);
+        connect(sw, &QPushButton::clicked, this, [this, c]() {
+            m_currentDrawColor = c;
+            ConfigHandler().setDrawColor(c);
+            updateColorSwatchStyles();
+        });
+        drawRow->addWidget(sw);
+        m_drawSwatches.append({ c, sw });
+    }
+    m_customDrawColorBtn =
+      new QPushButton(QStringLiteral("自选..."), defCard);
+    m_customDrawColorBtn->setProperty("chipBtn", true);
+    connect(m_customDrawColorBtn, &QPushButton::clicked, this, [this]() {
+        const QColor chosen = QColorDialog::getColor(
+          m_currentDrawColor, this, QStringLiteral("选择默认标注颜色"));
+        if (chosen.isValid()) {
+            m_currentDrawColor = chosen;
+            ConfigHandler().setDrawColor(chosen);
+            updateColorSwatchStyles();
+        }
+    });
+    drawRow->addWidget(m_customDrawColorBtn);
+    dLay->addLayout(drawRow);
+
+    const QList<QColor> uiPresets = {
+        QColor(0x00, 0xF0, 0xFF),
+        QColor(0x0A, 0x84, 0xFF),
+        QColor(0xB0, 0x26, 0xFF),
+        QColor(0x00, 0xE6, 0x76),
+        QColor(0xFF, 0x2A, 0x85),
+    };
+    auto* uiRow = new QHBoxLayout();
+    auto* uiLbl = new QLabel(QStringLiteral("选区高亮边框色"), defCard);
+    uiLbl->setProperty("rowTitle", true);
+    uiRow->addWidget(uiLbl);
+    uiRow->addStretch();
+    for (const QColor& c : uiPresets) {
+        auto* sw = new QPushButton(defCard);
+        sw->setFixedSize(22, 22);
+        sw->setCursor(Qt::PointingHandCursor);
+        connect(sw, &QPushButton::clicked, this, [this, c]() {
+            m_currentUiColor = c;
+            ConfigHandler().setUiColor(c);
+            updateColorSwatchStyles();
+        });
+        uiRow->addWidget(sw);
+        m_uiSwatches.append({ c, sw });
+    }
+    dLay->addLayout(uiRow);
+
+    layout->addWidget(defCard);
+    layout->addStretch();
+    return page;
+}
+
+QWidget* ConfigWindow::buildPinPage()
+{
+    auto* page = new QWidget();
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(18, 4, 20, 20);
+    layout->setSpacing(14);
+
+    auto* pinCard = makeCard(
+      QStringLiteral("PIN // 06"),
+      QStringLiteral("屏幕贴图行为"),
+      QStringLiteral("Ctrl+T 可原地钉住当前截图；Ctrl+2 可将剪贴板图像/文本/色值/文件贴出"));
+    auto* pLay = static_cast<QVBoxLayout*>(pinCard->layout());
+    pLay->addWidget(makeSwitchRow(
+      QStringLiteral("贴图滚轮缩放启用平滑抗锯齿"),
+      QStringLiteral("关闭后可查看锐利 1:1 像素锯齿，适合像素级对齐查错"),
+      &m_pinAntialiasCheck));
+    connect(m_pinAntialiasCheck, &QCheckBox::toggled, this, [this](bool on) {
+        if (!m_loading) {
+            ConfigHandler().setAntialiasingPinZoom(on);
+        }
+    });
+    pLay->addWidget(makeSwitchRow(
+      QStringLiteral("双击图片贴图快速关闭"),
+      QStringLiteral("开启后在贴图窗口上双击左键立即关闭贴图"),
+      &m_pinDoubleClickCheck));
+    connect(m_pinDoubleClickCheck, &QCheckBox::toggled, this, [this](bool on) {
+        if (!m_loading) {
+            PinWidget::setDoubleClickCloseEnabled(on);
+        }
+    });
+
+    auto* actRow = new QHBoxLayout();
+    auto* restoreBtn =
+      new QPushButton(QStringLiteral("取消所有贴图鼠标穿透"), pinCard);
+    restoreBtn->setProperty("actionPill", true);
+    restoreBtn->setFixedHeight(32);
+    connect(restoreBtn, &QPushButton::clicked, this, []() {
+        if (FlameshotDaemon::instance()) {
+            FlameshotDaemon::instance()->disableAllPinClickThrough();
+        }
+    });
+
+    auto* closeAllBtn = new QPushButton(QStringLiteral("关闭所有贴图"), pinCard);
+    closeAllBtn->setProperty("actionPill", true);
+    closeAllBtn->setFixedHeight(32);
+    connect(closeAllBtn, &QPushButton::clicked, this, []() {
+        if (FlameshotDaemon::instance()) {
+            FlameshotDaemon::instance()->closeAllPins();
+        }
+    });
+    actRow->addWidget(restoreBtn);
+    actRow->addWidget(closeAllBtn);
+    actRow->addStretch();
+    pLay->addLayout(actRow);
+
+    layout->addWidget(pinCard);
+    layout->addStretch();
+    return page;
+}
+
+QWidget* ConfigWindow::buildOcrPage()
+{
+    auto* page = new QWidget();
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(18, 4, 20, 20);
+    layout->setSpacing(14);
+
+    auto* ocrCard = makeCard(
+      QStringLiteral("OCR // 07"),
+      QStringLiteral("离线文字识别引擎 (RapidOCR)"),
+      QStringLiteral("本地 PP-OCRv4 ONNX 模型推理，断网可用，数据绝不离开本机"));
+    auto* oLay = static_cast<QVBoxLayout*>(ocrCard->layout());
+
+    RapidOcrEngine probe;
+    const bool ready = probe.isEngineAvailable();
+
+    auto* stRow = new QHBoxLayout();
+    auto* stLbl = new QLabel(QStringLiteral("引擎状态"), ocrCard);
+    stLbl->setProperty("rowTitle", true);
+    m_ocrStatusBadge = new QLabel(
+      ready ? QStringLiteral("● ONLINE · READY") : QStringLiteral("✕ OFFLINE · MISSING"),
+      ocrCard);
+    m_ocrStatusBadge->setStyleSheet(
+      QStringLiteral("font-family: 'Consolas'; font-weight: 700; color: %1;")
+        .arg(ready ? QStringLiteral("#00E676") : QStringLiteral("#FF3B5C")));
+    stRow->addWidget(stLbl);
+    stRow->addStretch();
+    stRow->addWidget(m_ocrStatusBadge);
+    oLay->addLayout(stRow);
+
+    m_ocrPathEdit = new QLineEdit(probe.engineExecutablePath(), ocrCard);
+    m_ocrPathEdit->setReadOnly(true);
+    oLay->addWidget(m_ocrPathEdit);
+
+    auto* langRow = new QHBoxLayout();
+    auto* langLbl = new QLabel(QStringLiteral("默认识别语言"), ocrCard);
+    langLbl->setProperty("rowTitle", true);
+    m_ocrLangCombo = new QComboBox(ocrCard);
+    for (const auto& prof : probe.availableProfiles()) {
+        m_ocrLangCombo->addItem(prof.name);
+    }
+    connect(m_ocrLangCombo,
+            &QComboBox::currentTextChanged,
+            this,
+            [this](const QString& lang) {
+                if (!m_loading && !lang.isEmpty()) {
+                    QSettings s(ocrSettingsPath(), QSettings::IniFormat);
+                    s.beginGroup(QStringLiteral("OCR"));
+                    s.setValue(QStringLiteral("language"), lang);
+                    s.endGroup();
+                }
+            });
+    langRow->addWidget(langLbl);
+    langRow->addStretch();
+    langRow->addWidget(m_ocrLangCombo);
+    oLay->addLayout(langRow);
+
+    auto* layRow = new QHBoxLayout();
+    auto* layLbl = new QLabel(QStringLiteral("默认排版策略"), ocrCard);
+    layLbl->setProperty("rowTitle", true);
+    m_ocrLayoutCombo = new QComboBox(ocrCard);
+    m_ocrLayoutCombo->addItems({ QStringLiteral("保留原有换行"),
+                                 QStringLiteral("智能合并段落"),
+                                 QStringLiteral("去除多余空格") });
+    connect(m_ocrLayoutCombo,
+            qOverload<int>(&QComboBox::currentIndexChanged),
+            this,
+            [this](int idx) {
+                if (!m_loading && idx >= 0) {
+                    QSettings s(ocrSettingsPath(), QSettings::IniFormat);
+                    s.beginGroup(QStringLiteral("OCR"));
+                    s.setValue(QStringLiteral("layoutMode"), idx);
+                    s.endGroup();
+                }
+            });
+    layRow->addWidget(layLbl);
+    layRow->addStretch();
+    layRow->addWidget(m_ocrLayoutCombo);
+    oLay->addLayout(layRow);
+
+    oLay->addWidget(makeSwitchRow(
+      QStringLiteral("静默识别并直接复制（不弹窗）"),
+      QStringLiteral("开启后按 Shift+C 提取文本将直接写入剪贴板并发送桌面通知"),
+      &m_ocrDirectCopyCheck));
+    connect(m_ocrDirectCopyCheck, &QCheckBox::toggled, this, [this](bool on) {
+        if (!m_loading) {
+            FlameshotDaemon::setOcrDirectCopy(on);
+        }
+    });
+
+    layout->addWidget(ocrCard);
+    layout->addStretch();
+    return page;
+}
+
+QWidget* ConfigWindow::buildAboutPage()
+{
+    auto* page = new QWidget();
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(18, 4, 20, 20);
+    layout->setSpacing(14);
+
+    // 1. Custom Global Hotkey card
+    auto* hotkeyCard = makeCard(
+      QStringLiteral("HOTKEY // 07"),
+      QStringLiteral("自定义全局系统热键"),
+      QStringLiteral("点击下方按键框按下新组合键后点击「应用热键」即可实时生效（清空即禁用该热键）"));
+    auto* hLay = static_cast<QVBoxLayout*>(hotkeyCard->layout());
+
+    auto makeGlobalKeyRow = [&](const QString& labelText, QKeySequenceEdit** outEdit) {
+        auto* row = new QHBoxLayout();
+        auto* lbl = new QLabel(labelText, hotkeyCard);
+        lbl->setProperty("rowTitle", true);
+        lbl->setFixedWidth(150);
+        auto* edit = new QKeySequenceEdit(hotkeyCard);
+        edit->setMaximumSequenceLength(1);
+        edit->setClearButtonEnabled(true);
+        edit->setFixedHeight(32);
+        *outEdit = edit;
+        row->addWidget(lbl);
+        row->addWidget(edit, 1);
+        hLay->addLayout(row);
+    };
+    makeGlobalKeyRow(QStringLiteral("全局截图快捷键"), &m_captureHotkeyEdit);
+    makeGlobalKeyRow(QStringLiteral("剪贴板贴图快捷键"), &m_pinHotkeyEdit);
+
+    hLay->addWidget(makeSwitchRow(
+      QStringLiteral("启用 PrintScreen 键快速截图"),
+      QStringLiteral("开启后按下键盘 PrtSc / PrintScreen 键可直接唤醒区域截图"),
+      &m_printScreenCheck));
+    connect(m_printScreenCheck, &QCheckBox::toggled, this, [this](bool) {
+        if (!m_loading) {
+            applyCustomHotkeys();
+        }
+    });
+
+    auto* hkBtnRow = new QHBoxLayout();
+    auto* applyHkBtn = new QPushButton(QStringLiteral("应用热键"), hotkeyCard);
+    applyHkBtn->setProperty("actionPill", true);
+    applyHkBtn->setFixedHeight(32);
+    applyHkBtn->setCursor(Qt::PointingHandCursor);
+    connect(applyHkBtn, &QPushButton::clicked, this, &ConfigWindow::applyCustomHotkeys);
+
+    auto* resetHkBtn = new QPushButton(QStringLiteral("恢复默认 (Ctrl+1 / Ctrl+2)"), hotkeyCard);
+    resetHkBtn->setProperty("chipBtn", true);
+    resetHkBtn->setFixedHeight(32);
+    resetHkBtn->setCursor(Qt::PointingHandCursor);
+    connect(resetHkBtn, &QPushButton::clicked, this, [this]() {
+        m_captureHotkeyEdit->setKeySequence(QKeySequence(QStringLiteral("Ctrl+1")));
+        m_pinHotkeyEdit->setKeySequence(QKeySequence(QStringLiteral("Ctrl+2")));
+        m_printScreenCheck->setChecked(true);
+        applyCustomHotkeys();
+    });
+
+    m_hotkeyStatusLabel = new QLabel(QStringLiteral("● 全局热键就绪"), hotkeyCard);
+    m_hotkeyStatusLabel->setProperty("rowDesc", true);
+
+    hkBtnRow->addWidget(applyHkBtn);
+    hkBtnRow->addWidget(resetHkBtn);
+    hkBtnRow->addSpacing(8);
+    hkBtnRow->addWidget(m_hotkeyStatusLabel, 1);
+    hLay->addLayout(hkBtnRow);
+
+    layout->addWidget(hotkeyCard);
+
+    // 2. Search bar + Reset All App Shortcuts bar
+    auto* filterCard = makeCard(
+      QStringLiteral("KEYMAP // 08"),
+      QStringLiteral("软件内全量快捷键自定义"),
+      QStringLiteral("点击任意按键框录入新快捷键（即录即存），支持清空禁用或单项/一键恢复默认"));
+    auto* fLay = static_cast<QVBoxLayout*>(filterCard->layout());
+
+    auto* filterRow = new QHBoxLayout();
+    m_shortcutSearchEdit = new QLineEdit(filterCard);
+    m_shortcutSearchEdit->setPlaceholderText(
+      QStringLiteral("搜索功能名称、键位或内部 ID（如：OCR、长截图、箭头、Ctrl）..."));
+    m_shortcutSearchEdit->setClearButtonEnabled(true);
+    m_shortcutSearchEdit->setFixedHeight(32);
+    connect(m_shortcutSearchEdit,
+            &QLineEdit::textChanged,
+            this,
+            &ConfigWindow::filterShortcutRows);
+
+    auto* resetAllBtn = new QPushButton(QStringLiteral("恢复全部默认快捷键"), filterCard);
+    resetAllBtn->setProperty("dangerPill", true);
+    resetAllBtn->setFixedHeight(32);
+    resetAllBtn->setCursor(Qt::PointingHandCursor);
+    connect(resetAllBtn, &QPushButton::clicked, this, &ConfigWindow::resetAllShortcuts);
+
+    filterRow->addWidget(m_shortcutSearchEdit, 1);
+    filterRow->addWidget(resetAllBtn);
+    fLay->addLayout(filterRow);
+
+    m_appShortcutStatusLabel = new QLabel(
+      QStringLiteral("● 共支持全量自定义快捷键（同作用域内自动拦截重复冲突，Esc / Backspace 为保留键）"),
+      filterCard);
+    m_appShortcutStatusLabel->setProperty("rowDesc", true);
+    m_appShortcutStatusLabel->setWordWrap(true);
+    fLay->addWidget(m_appShortcutStatusLabel);
+    layout->addWidget(filterCard);
+
+    // 3. Categorized interactive shortcut editors
+    m_shortcutGroups.clear();
+
+    struct ScDef
+    {
+        QString key;
+        QString label;
+    };
+    struct GroupDef
+    {
+        QString tag;
+        QString title;
+        QString desc;
+        QVector<ScDef> items;
+    };
+
+    const QVector<GroupDef> groups = {
+        {
+          QStringLiteral("ACT // 核心"),
+          QStringLiteral("截图核心与增强动作"),
+          QStringLiteral("覆盖复制、保存、贴图、本地 OCR、长截图、录屏及标注历史控制"),
+          {
+            { QStringLiteral("TYPE_COPY"), QStringLiteral("复制截图到剪贴板") },
+            { QStringLiteral("TYPE_SAVE"), QStringLiteral("保存截图到本地文件") },
+            { QStringLiteral("TYPE_ACCEPT"), QStringLiteral("完成截图并退出") },
+            { QStringLiteral("TYPE_PIN"), QStringLiteral("将当前选区贴图到屏幕") },
+            { QStringLiteral("TYPE_OCR"), QStringLiteral("本地 OCR 文字识别") },
+            { QStringLiteral("TYPE_LONG_CAPTURE"), QStringLiteral("启动滚动长截图") },
+            { QStringLiteral("TYPE_RECORD_SCREEN"), QStringLiteral("启动区域录屏 / GIF") },
+            { QStringLiteral("TYPE_BEAUTIFY"), QStringLiteral("打开截图美化导出面板") },
+            { QStringLiteral("TYPE_AUTO_FIT"), QStringLiteral("选区任意位置自适应贴合内容") },
+            { QStringLiteral("TYPE_CLEAR_ANNOTATIONS"), QStringLiteral("一键清除全部标注") },
+            { QStringLiteral("TYPE_UNDO"), QStringLiteral("撤销上一步标注") },
+            { QStringLiteral("TYPE_REDO"), QStringLiteral("重做下一步标注") },
+            { QStringLiteral("TYPE_SELECT_ALL"), QStringLiteral("选区扩大至全屏") },
+            { QStringLiteral("TYPE_OPEN_APP"), QStringLiteral("用外部应用打开截图") },
+            { QStringLiteral("TYPE_CANCEL"), QStringLiteral("取消当前操作 / 重选") },
+            { QStringLiteral("TYPE_EXIT"), QStringLiteral("退出截图界面") },
+          },
+        },
+        {
+          QStringLiteral("TOOL // 标注"),
+          QStringLiteral("标注绘制与编辑工具"),
+          QStringLiteral("用于选区锁定后的各类矢量绘制、模糊马赛克与文字标注"),
+          {
+            { QStringLiteral("TYPE_SELECTION"), QStringLiteral("矩形 / 形状工具") },
+            { QStringLiteral("TYPE_RECTANGLE"), QStringLiteral("实心矩形填充工具") },
+            { QStringLiteral("TYPE_CIRCLE"), QStringLiteral("椭圆 / 圆形工具") },
+            { QStringLiteral("TYPE_PENCIL"), QStringLiteral("自由画笔工具") },
+            { QStringLiteral("TYPE_ARROW"), QStringLiteral("箭头标注工具") },
+            { QStringLiteral("TYPE_DRAWER"), QStringLiteral("直线绘制工具") },
+            { QStringLiteral("TYPE_TEXT"), QStringLiteral("文字标注工具") },
+            { QStringLiteral("TYPE_CIRCLECOUNT"), QStringLiteral("步骤序号标记工具") },
+            { QStringLiteral("TYPE_PIXELATE"), QStringLiteral("马赛克 / 隐私模糊工具") },
+            { QStringLiteral("TYPE_MARKER"), QStringLiteral("荧光高亮笔工具") },
+            { QStringLiteral("TYPE_INVERT"), QStringLiteral("反色区域工具") },
+            { QStringLiteral("TYPE_MOVESELECTION"), QStringLiteral("拖动整体选区工具") },
+            { QStringLiteral("TYPE_DELETE_CURRENT_TOOL"), QStringLiteral("删除选中的单个标注") },
+            { QStringLiteral("TYPE_COMMIT_CURRENT_TOOL"), QStringLiteral("提交并完成文字编辑") },
+            { QStringLiteral("TYPE_SIZEINCREASE"), QStringLiteral("增大画笔/字体尺寸") },
+            { QStringLiteral("TYPE_SIZEDECREASE"), QStringLiteral("减小画笔/字体尺寸") },
+          },
+        },
+        {
+          QStringLiteral("ASSIST // 辅助"),
+          QStringLiteral("辅助视觉、微调与独立浮窗"),
+          QStringLiteral("放大镜取色、光标采集、长截图/贴图独立浮窗与 1px 选区微调"),
+          {
+            { QStringLiteral("TYPE_TOGGLE_SHORTCUT_HELP"), QStringLiteral("显示 / 隐藏左下角快捷键卡") },
+            { QStringLiteral("TYPE_TOGGLE_CURSOR"), QStringLiteral("显示 / 隐藏鼠标指针图像") },
+            { QStringLiteral("TYPE_COPY_COLOR"), QStringLiteral("放大镜复制当前像素颜色") },
+            { QStringLiteral("TYPE_TOGGLE_COORD_MODE"), QStringLiteral("放大镜切换全局 / 相对坐标") },
+            { QStringLiteral("TYPE_GRAB_COLOR"), QStringLiteral("弹出独立取色吸管面板") },
+            { QStringLiteral("TYPE_TOGGLE_PANEL"), QStringLiteral("显示 / 隐藏左侧属性工具面板") },
+            { QStringLiteral("TYPE_LONG_AUTO_SCROLL"), QStringLiteral("长截图：切换自动滚轮滚动") },
+            { QStringLiteral("TYPE_CLOSE_ACTIVE_PIN_WINDOW"), QStringLiteral("贴图浮窗：关闭当前激活贴图") },
+            { QStringLiteral("TYPE_MOVE_UP"), QStringLiteral("选区向上移动 1px") },
+            { QStringLiteral("TYPE_MOVE_DOWN"), QStringLiteral("选区向下移动 1px") },
+            { QStringLiteral("TYPE_MOVE_LEFT"), QStringLiteral("选区向左移动 1px") },
+            { QStringLiteral("TYPE_MOVE_RIGHT"), QStringLiteral("选区向右移动 1px") },
+            { QStringLiteral("TYPE_RESIZE_UP"), QStringLiteral("选区底边向上缩放 1px") },
+            { QStringLiteral("TYPE_RESIZE_DOWN"), QStringLiteral("选区底边向下缩放 1px") },
+            { QStringLiteral("TYPE_RESIZE_LEFT"), QStringLiteral("选区右边向左缩放 1px") },
+            { QStringLiteral("TYPE_RESIZE_RIGHT"), QStringLiteral("选区右边向右缩放 1px") },
+            { QStringLiteral("TYPE_SYM_RESIZE_UP"), QStringLiteral("选区垂直对称缩小") },
+            { QStringLiteral("TYPE_SYM_RESIZE_DOWN"), QStringLiteral("选区垂直对称放大") },
+            { QStringLiteral("TYPE_SYM_RESIZE_LEFT"), QStringLiteral("选区水平对称缩小") },
+            { QStringLiteral("TYPE_SYM_RESIZE_RIGHT"), QStringLiteral("选区水平对称放大") },
+          },
+        },
+    };
+
+    for (const auto& grp : groups) {
+        auto* card = makeCard(grp.tag, grp.title, grp.desc);
+        auto* gLay = static_cast<QVBoxLayout*>(card->layout());
+        gLay->setSpacing(6);
+
+        AppShortcutGroup scGroup;
+        scGroup.card = card;
+
+        for (const auto& item : grp.items) {
+            auto* rowWidget = new QWidget(card);
+            auto* rLay = new QHBoxLayout(rowWidget);
+            rLay->setContentsMargins(0, 2, 0, 2);
+            rLay->setSpacing(8);
+
+            auto* lbl = new QLabel(item.label, rowWidget);
+            lbl->setProperty("rowTitle", true);
+            lbl->setMinimumWidth(190);
+
+            auto* edit = new QKeySequenceEdit(rowWidget);
+            edit->setMaximumSequenceLength(1);
+            edit->setClearButtonEnabled(true);
+            edit->setFixedHeight(30);
+            edit->setMinimumWidth(170);
+
+            auto* resetItemBtn = new QPushButton(QStringLiteral("重置"), rowWidget);
+            resetItemBtn->setProperty("chipBtn", true);
+            resetItemBtn->setFixedSize(48, 28);
+            resetItemBtn->setCursor(Qt::PointingHandCursor);
+            resetItemBtn->setToolTip(QStringLiteral("恢复此项默认快捷键"));
+
+            connect(edit,
+                    &QKeySequenceEdit::keySequenceChanged,
+                    this,
+                    [this, key = item.key, label = item.label, edit]() {
+                        if (!m_loading && !m_applyingShortcut) {
+                            onAppShortcutEdited(key, label, edit);
+                        }
+                    });
+            connect(resetItemBtn,
+                    &QPushButton::clicked,
+                    this,
+                    [this, key = item.key, label = item.label, edit]() {
+                        ConfigHandler cfg;
+                        const QString defSeq = cfg.defaultShortcut(key);
+                        m_applyingShortcut = true;
+                        edit->blockSignals(true);
+                        edit->setKeySequence(
+                          QKeySequence::fromString(defSeq, QKeySequence::PortableText));
+                        edit->blockSignals(false);
+                        m_applyingShortcut = false;
+                        onAppShortcutEdited(key, label, edit);
+                    });
+
+            rLay->addWidget(lbl, 1);
+            rLay->addWidget(edit);
+            rLay->addWidget(resetItemBtn);
+            gLay->addWidget(rowWidget);
+
+            scGroup.rows.append({ item.key, item.label, rowWidget, edit });
+        }
+
+        m_shortcutGroups.append(scGroup);
+        layout->addWidget(card);
+    }
+
+    auto* aboutCard = makeCard(
+      QStringLiteral("CORE // 09"),
+      QStringLiteral("配置管理与本地隐私声明"),
+      QStringLiteral("定制精简离线版：无广告、无后台遥测、无强制联网，所有截图与识别均在本机完成。"));
+    auto* aLay = static_cast<QVBoxLayout*>(aboutCard->layout());
+
+    m_configPathLabel = new QLabel(aboutCard);
+    m_configPathLabel->setProperty("rowDesc", true);
+    m_configPathLabel->setWordWrap(true);
+    aLay->addWidget(m_configPathLabel);
+
+    auto* btnRow = new QHBoxLayout();
+    auto* openDirBtn = new QPushButton(QStringLiteral("打开配置目录"), aboutCard);
+    openDirBtn->setProperty("actionPill", true);
+    openDirBtn->setFixedHeight(32);
+    connect(openDirBtn, &QPushButton::clicked, this, []() {
+        const QFileInfo fi(ConfigHandler().configFilePath());
+        QDesktopServices::openUrl(QUrl::fromLocalFile(fi.absolutePath()));
+    });
+
+    auto* resetBtn = new QPushButton(QStringLiteral("恢复默认配置"), aboutCard);
+    resetBtn->setProperty("dangerPill", true);
+    resetBtn->setFixedHeight(32);
+    connect(resetBtn, &QPushButton::clicked, this, [this]() {
+        if (QMessageBox::question(
+              this,
+              QStringLiteral("确认恢复默认"),
+              QStringLiteral("确定将所有常规配置与全部快捷键重置为默认值吗？")) ==
+            QMessageBox::Yes) {
+            ConfigHandler().setDefaultSettings();
+            resetAllShortcuts();
+        }
+    });
+
+    auto* copyDiagBtn = new QPushButton(QStringLiteral("复制版本信息"), aboutCard);
+    copyDiagBtn->setProperty("chipBtn", true);
+    copyDiagBtn->setFixedHeight(32);
+    connect(copyDiagBtn, &QPushButton::clicked, this, []() {
+        const QString diag =
+          QStringLiteral("AuraPin %1 (%2) | Qt %3 | %4")
+            .arg(QStringLiteral(APP_VERSION),
+                 QStringLiteral(FLAMESHOT_GIT_HASH),
+                 QString::fromLatin1(qVersion()),
+                 QSysInfo::prettyProductName());
+        QApplication::clipboard()->setText(diag);
+        GlassToast::showMessage(QStringLiteral("已复制版本与环境信息"));
+    });
+
+    auto* verLbl = new QLabel(
+      QStringLiteral("AuraPin %1 (%2) · QT %3")
+        .arg(QStringLiteral(APP_VERSION),
+             QStringLiteral(FLAMESHOT_GIT_HASH),
+             QString::fromLatin1(qVersion())),
+      aboutCard);
+    verLbl->setProperty("rowDesc", true);
+
+    btnRow->addWidget(openDirBtn);
+    btnRow->addWidget(resetBtn);
+    btnRow->addWidget(copyDiagBtn);
+    btnRow->addStretch();
+    btnRow->addWidget(verLbl);
+    aLay->addLayout(btnRow);
+
+    layout->addWidget(aboutCard);
+    layout->addStretch();
+    return page;
+}
+
+void ConfigWindow::selectNavIndex(int index)
+{
+    m_activeNav = qBound(0, index, m_stack->count() - 1);
+    m_stack->setCurrentIndex(m_activeNav);
+    if (m_activeNav < m_pageScrolls.size() && m_pageScrolls.at(m_activeNav)) {
+        QScrollArea* sa = m_pageScrolls.at(m_activeNav);
+        if (sa->verticalScrollBar()) {
+            sa->verticalScrollBar()->setValue(0);
+        }
+        if (sa->widget()) {
+            sa->widget()->update();
+        }
+    }
+    for (int i = 0; i < m_navButtons.size(); ++i) {
+        m_navButtons.at(i)->setChecked(i == m_activeNav);
+        m_navButtons.at(i)->update();
+    }
+    if (m_telemetryLabel) {
+        static const char* kTelemetry[6] = {
+            "SYS.01 // APPEARANCE & STORAGE",
+            "SYS.02 // CAPTURE & SMART SNAP",
+            "SYS.03 // ANNOTATION DEFAULTS",
+            "SYS.04 // PIN & DESKTOP DECK",
+            "SYS.05 // LOCAL OFFLINE OCR",
+            "SYS.06 // KEYBINDS & SYSTEM CORE"
+        };
+        m_telemetryLabel->setText(QLatin1String(kTelemetry[m_activeNav]));
+    }
+}
+
+void ConfigWindow::loadAllValues()
+{
+    m_loading = true;
+    ConfigHandler cfg;
+
+    const auto theme = LiquidGlass::currentThemeMode();
+    m_themeLiquidDarkBtn->setChecked(theme == LiquidGlass::ThemeMode::LiquidDark);
+    m_themeLiquidLightBtn->setChecked(theme == LiquidGlass::ThemeMode::LiquidLight);
+    m_themeCyberBtn->setChecked(theme == LiquidGlass::ThemeMode::CyberNeon);
+    m_themeQuantumBtn->setChecked(theme == LiquidGlass::ThemeMode::QuantumIndigo);
+
+#ifdef Q_OS_WIN
+    const QString capHk = GlobalShortcutFilter::loadCaptureHotkey();
+    const QString pinHk = GlobalShortcutFilter::loadPinHotkey();
+    const bool prtScr = GlobalShortcutFilter::loadPrintScreenEnabled();
+    if (m_captureHotkeyEdit) {
+        m_captureHotkeyEdit->blockSignals(true);
+        m_captureHotkeyEdit->setKeySequence(
+          QKeySequence::fromString(capHk, QKeySequence::PortableText));
+        m_captureHotkeyEdit->blockSignals(false);
+    }
+    if (m_pinHotkeyEdit) {
+        m_pinHotkeyEdit->blockSignals(true);
+        m_pinHotkeyEdit->setKeySequence(
+          QKeySequence::fromString(pinHk, QKeySequence::PortableText));
+        m_pinHotkeyEdit->blockSignals(false);
+    }
+    if (m_printScreenCheck) {
+        m_printScreenCheck->setChecked(prtScr);
+    }
+#endif
+
+    for (const auto& grp : m_shortcutGroups) {
+        for (const auto& row : grp.rows) {
+            if (!row.edit) {
+                continue;
+            }
+            const QString hk = cfg.shortcut(row.key);
+            row.edit->blockSignals(true);
+            row.edit->setKeySequence(
+              hk.isEmpty() ? QKeySequence()
+                           : QKeySequence::fromString(hk, QKeySequence::PortableText));
+            row.edit->blockSignals(false);
+        }
+    }
+
+    m_startupCheck->setChecked(cfg.startupLaunch());
+    m_keepTrayCheck->setChecked(!cfg.autoCloseIdleDaemon());
+    m_desktopNotifyCheck->setChecked(cfg.showDesktopNotification());
+    m_toastCheck->setChecked(GlassToast::isEnabled());
+
+    m_savePathEdit->setText(QDir::toNativeSeparators(cfg.savePath()));
+    m_fixedPathCheck->setChecked(cfg.savePathFixed());
+    const int extIdx = m_extCombo->findText(cfg.saveAsFileExtension().toLower());
+    if (extIdx >= 0) {
+        m_extCombo->setCurrentIndex(extIdx);
+    }
+    const QString pat = cfg.filenamePattern();
+    m_patternEdit->setText(pat);
+    m_patternPreviewLabel->setText(
+      QStringLiteral("实时预览：%1").arg(FileNameHandler().parseFilename(pat)));
+
+    m_opacitySlider->setValue(cfg.contrastOpacity());
+    m_opacityValueLabel->setText(
+      QStringLiteral("%1%").arg(qRound(cfg.contrastOpacity() * 100.0 / 255.0)));
+    m_magnifierCheck->setChecked(cfg.showMagnifier());
+    m_doubleClickCopyCheck->setChecked(cfg.copyOnDoubleClick());
+    m_showHelpCheck->setChecked(cfg.showHelp());
+    m_undoLimitSpin->setValue(cfg.undoLimit());
+
+    m_thicknessSlider->setValue(cfg.drawThickness());
+    m_thicknessValueLabel->setText(
+      QStringLiteral("%1 px").arg(cfg.drawThickness()));
+    m_currentDrawColor = cfg.drawColor();
+    m_currentUiColor = cfg.uiColor();
+
+    m_pinAntialiasCheck->setChecked(cfg.antialiasingPinZoom());
+    m_pinDoubleClickCheck->setChecked(PinWidget::isDoubleClickCloseEnabled());
+
+    QSettings ocrCfg(ocrSettingsPath(), QSettings::IniFormat);
+    ocrCfg.beginGroup(QStringLiteral("OCR"));
+    const QString savedLang =
+      ocrCfg.value(QStringLiteral("language"), QStringLiteral("简体中文(V4)"))
+        .toString();
+    const int savedLayout = ocrCfg.value(QStringLiteral("layoutMode"), 0).toInt();
+    const bool directCopy =
+      ocrCfg.value(QStringLiteral("directCopy"), false).toBool();
+    ocrCfg.endGroup();
+
+    const int lIdx = m_ocrLangCombo->findText(savedLang);
+    if (lIdx >= 0) {
+        m_ocrLangCombo->setCurrentIndex(lIdx);
+    }
+    m_ocrLayoutCombo->setCurrentIndex(
+      qBound(0, savedLayout, m_ocrLayoutCombo->count() - 1));
+    m_ocrDirectCopyCheck->setChecked(directCopy);
+
+    m_configPathLabel->setText(
+      QStringLiteral("配置文件：%1\nFFmpeg 录屏引擎：%2")
+        .arg(QDir::toNativeSeparators(cfg.configFilePath()),
+             ScreenRecorder::resolveFfmpegPath().isEmpty()
+               ? QStringLiteral("未检测到")
+               : QDir::toNativeSeparators(ScreenRecorder::resolveFfmpegPath())));
+
+    m_loading = false;
+    if (m_appliedThemeId != static_cast<int>(theme)) {
+        applyTheme();
+    } else {
+        updateColorSwatchStyles();
+    }
+}
+
+QString ConfigWindow::actionDisplayName(const QString& actionKey) const
+{
+    for (const auto& grp : m_shortcutGroups) {
+        for (const auto& row : grp.rows) {
+            if (row.key == actionKey) {
+                return row.label;
+            }
+        }
+    }
+    return actionKey;
+}
+
+void ConfigWindow::onAppShortcutEdited(const QString& actionKey,
+                                       const QString& actionLabel,
+                                       QKeySequenceEdit* edit)
+{
+    if (!edit) {
+        return;
+    }
+    ConfigHandler cfg;
+    const QKeySequence ks = edit->keySequence();
+    const QString seqStr = ks.isEmpty()
+                             ? QString()
+                             : ks.toString(QKeySequence::PortableText);
+
+    const QString conflictKey = cfg.findShortcutConflict(actionKey, seqStr);
+    if (!conflictKey.isEmpty()) {
+        const QString prev = cfg.shortcut(actionKey);
+        m_applyingShortcut = true;
+        edit->blockSignals(true);
+        edit->setKeySequence(
+          prev.isEmpty() ? QKeySequence()
+                         : QKeySequence::fromString(prev, QKeySequence::PortableText));
+        edit->blockSignals(false);
+        m_applyingShortcut = false;
+
+        if (m_appShortcutStatusLabel) {
+            m_appShortcutStatusLabel->setStyleSheet(
+              QStringLiteral("color: #FF5C8F; font-weight: 600;"));
+            m_appShortcutStatusLabel->setText(
+              QStringLiteral("⚠ 快捷键 %1 与「%2」冲突，已保留原设置")
+                .arg(ShortcutMatcher::displayLabel(seqStr),
+                     actionDisplayName(conflictKey)));
+        }
+        return;
+    }
+
+    if (!cfg.setShortcut(actionKey, seqStr)) {
+        const QString prev = cfg.shortcut(actionKey);
+        m_applyingShortcut = true;
+        edit->blockSignals(true);
+        edit->setKeySequence(
+          prev.isEmpty() ? QKeySequence()
+                         : QKeySequence::fromString(prev, QKeySequence::PortableText));
+        edit->blockSignals(false);
+        m_applyingShortcut = false;
+
+        if (m_appShortcutStatusLabel) {
+            m_appShortcutStatusLabel->setStyleSheet(
+              QStringLiteral("color: #FF5C8F; font-weight: 600;"));
+            m_appShortcutStatusLabel->setText(
+              QStringLiteral("⚠ 无法将「%1」设为 %2（Esc / Backspace 为保留键）")
+                .arg(actionLabel, ShortcutMatcher::displayLabel(seqStr)));
+        }
+        return;
+    }
+
+    if (m_appShortcutStatusLabel) {
+        m_appShortcutStatusLabel->setStyleSheet(
+          QStringLiteral("color: #00E59B; font-weight: 600;"));
+        m_appShortcutStatusLabel->setText(
+          seqStr.isEmpty()
+            ? QStringLiteral("✓ 已禁用「%1」的快捷键").arg(actionLabel)
+            : QStringLiteral("✓ 已将「%1」快捷键更新为 %2")
+                .arg(actionLabel, ShortcutMatcher::displayLabel(seqStr)));
+    }
+}
+
+void ConfigWindow::filterShortcutRows(const QString& query)
+{
+    const QString q = query.trimmed().toLower();
+    for (const auto& grp : m_shortcutGroups) {
+        int visibleCount = 0;
+        for (const auto& row : grp.rows) {
+            if (!row.rowWidget) {
+                continue;
+            }
+            bool match = q.isEmpty();
+            if (!match) {
+                const QString curKey =
+                  row.edit
+                    ? row.edit->keySequence().toString(QKeySequence::PortableText)
+                    : QString();
+                match = row.label.toLower().contains(q) ||
+                        row.key.toLower().contains(q) ||
+                        curKey.toLower().contains(q);
+            }
+            row.rowWidget->setVisible(match);
+            if (match) {
+                ++visibleCount;
+            }
+        }
+        if (grp.card) {
+            grp.card->setVisible(visibleCount > 0);
+        }
+    }
+}
+
+void ConfigWindow::resetAllShortcuts()
+{
+    ConfigHandler().resetAllShortcutsToDefault();
+#ifdef Q_OS_WIN
+    if (m_captureHotkeyEdit) {
+        m_captureHotkeyEdit->setKeySequence(QKeySequence(QStringLiteral("Ctrl+1")));
+    }
+    if (m_pinHotkeyEdit) {
+        m_pinHotkeyEdit->setKeySequence(QKeySequence(QStringLiteral("Ctrl+2")));
+    }
+    if (m_printScreenCheck) {
+        m_printScreenCheck->setChecked(true);
+    }
+    applyCustomHotkeys();
+#endif
+    loadAllValues();
+    if (m_appShortcutStatusLabel) {
+        m_appShortcutStatusLabel->setStyleSheet(
+          QStringLiteral("color: #00E59B; font-weight: 600;"));
+        m_appShortcutStatusLabel->setText(
+          QStringLiteral("✓ 全部系统热键与软件快捷键已恢复为默认值"));
+    }
+}
+
+void ConfigWindow::applyCustomHotkeys()
+{
+#ifdef Q_OS_WIN
+    const QString capStr =
+      m_captureHotkeyEdit
+        ? m_captureHotkeyEdit->keySequence().toString(QKeySequence::PortableText)
+        : QStringLiteral("Ctrl+1");
+    const QString pinStr =
+      m_pinHotkeyEdit
+        ? m_pinHotkeyEdit->keySequence().toString(QKeySequence::PortableText)
+        : QStringLiteral("Ctrl+2");
+    const bool prtScr =
+      m_printScreenCheck ? m_printScreenCheck->isChecked() : true;
+
+    GlobalShortcutFilter::saveHotkeys(capStr, pinStr, prtScr);
+
+    if (FlameshotDaemon::instance()) {
+        const auto res = FlameshotDaemon::instance()->reloadGlobalHotkeys();
+        if (m_hotkeyStatusLabel) {
+            if (res.captureOk && res.pinOk && res.printScreenOk) {
+                m_hotkeyStatusLabel->setStyleSheet(
+                  QStringLiteral("color: #00E59B; font-weight: 600;"));
+                m_hotkeyStatusLabel->setText(QStringLiteral("● 热键已保存并实时生效"));
+            } else {
+                m_hotkeyStatusLabel->setStyleSheet(
+                  QStringLiteral("color: #FF5C8F; font-weight: 600;"));
+                m_hotkeyStatusLabel->setText(res.errorMessage);
+            }
+        }
+    } else if (m_hotkeyStatusLabel) {
+        m_hotkeyStatusLabel->setText(QStringLiteral("● 配置已保存"));
+    }
+#endif
+}
+
+void ConfigWindow::updateColorSwatchStyles()
+{
+    const auto pal = LiquidGlass::currentPalette();
+    const QString accent = pal.accent.name();
+    const QString cardBorder = pal.cardBorder.name(QColor::HexArgb);
+    for (const auto& pair : m_drawSwatches) {
+        const bool sel = (pair.first == m_currentDrawColor);
+        pair.second->setStyleSheet(
+          QStringLiteral(
+            "QPushButton { background: %1; border-radius: 11px; border: %2; }")
+            .arg(pair.first.name(),
+                 sel ? QStringLiteral("2.5px solid %1").arg(accent)
+                     : QStringLiteral("1px solid %1").arg(cardBorder)));
+    }
+    for (const auto& pair : m_uiSwatches) {
+        const bool sel = (pair.first == m_currentUiColor);
+        pair.second->setStyleSheet(
+          QStringLiteral(
+            "QPushButton { background: %1; border-radius: 11px; border: %2; }")
+            .arg(pair.first.name(),
+                 sel ? QStringLiteral("2.5px solid %1").arg(accent)
+                     : QStringLiteral("1px solid %1").arg(cardBorder)));
+    }
+}
+
+void ConfigWindow::applyTheme()
+{
+    const auto mode = LiquidGlass::currentThemeMode();
+    const auto pal = LiquidGlass::paletteForTheme(mode);
+    if (isVisible()) {
+        LiquidGlass::applyWin11Backdrop(this, pal.dark, true);
+    }
+    m_appliedThemeId = static_cast<int>(mode);
+
+    const QString navBg =
+      pal.isLiquid
+        ? (pal.dark ? QStringLiteral("rgba(255, 255, 255, 14)")
+                    : QStringLiteral("rgba(255, 255, 255, 118)"))
+        : (pal.dark ? QStringLiteral("rgba(4, 8, 18, 105)")
+                    : QStringLiteral("rgba(255, 255, 255, 92)"));
+    const QString cardBorder = pal.cardBorder.name(QColor::HexArgb);
+    const QString inputBg =
+      pal.isLiquid
+        ? (pal.dark ? QStringLiteral("rgba(255, 255, 255, 22)")
+                    : QStringLiteral("rgba(255, 255, 255, 185)"))
+        : (pal.dark ? QStringLiteral("rgba(5, 9, 20, 175)")
+                    : QStringLiteral("rgba(255, 255, 255, 210)"));
+    const QString divider = pal.divider.name(QColor::HexArgb);
+    const QString text = pal.textPrimary.name();
+    const QString muted = pal.textSecondary.name();
+    const QString accent = pal.accent.name();
+    const QString accentSec = pal.accentSecondary.name();
+    const QString accentSoft = pal.accentSoft.name(QColor::HexArgb);
+    const QString hoverBg = pal.hoverBg.name(QColor::HexArgb);
+    const QString chipBg =
+      pal.isLiquid
+        ? (pal.dark ? QStringLiteral("rgba(255, 255, 255, 24)")
+                    : QStringLiteral("rgba(255, 255, 255, 145)"))
+        : (pal.dark ? QStringLiteral("rgba(0, 240, 255, 16)")
+                    : QStringLiteral("rgba(0, 119, 255, 16)"));
+    const QString trackOff =
+      pal.dark ? QStringLiteral("rgba(255, 255, 255, 28)")
+               : QStringLiteral("rgba(0, 50, 120, 32)");
+
+    if (m_subTitleLabel) {
+        m_subTitleLabel->setText(
+          pal.isLiquid ? QStringLiteral("极光贴图 · 整体液态玻璃")
+                       : QStringLiteral("极光贴图 · 赛博全息 HUD"));
+    }
+
+    setStyleSheet(
+      QStringLiteral(
+        "QFrame#GlassConfigShell { background: transparent; border: none; }"
+        "QWidget#GlassNavPane { background: %1; }"
+        "QFrame#GlassVerticalDivider { background: %2; }"
+        "QLabel#NavTitle { color: %3; font-family: 'Microsoft YaHei UI'; "
+        "font-size: 16px; font-weight: 700; }"
+        "QLabel#NavSubtitle { color: %7; font-family: 'Consolas'; "
+        "font-size: 10.5px; font-weight: 600; }"
+        "QLabel#NavStatusFooter { color: %7; font-family: 'Consolas'; "
+        "font-size: 9.5px; }"
+        "QLabel#TelemetryTitle { color: %7; font-family: 'Consolas'; "
+        "font-size: 11px; font-weight: 600; letter-spacing: 0.8px; }"
+        "QLabel[cardTitle=\"true\"] { color: %3; font-family: 'Microsoft YaHei UI'; "
+        "font-size: 14px; font-weight: 700; }"
+        "QLabel[cardTag=\"true\"] { color: %7; font-family: 'Consolas'; "
+        "font-size: 10.5px; font-weight: 700; background: %6; "
+        "border: 1px solid %8; border-radius: 4px; padding: 1px 6px; }"
+        "QLabel[cardDesc=\"true\"], QLabel[rowDesc=\"true\"] { color: %4; "
+        "font-family: 'Microsoft YaHei UI'; font-size: 12px; }"
+        "QLabel[rowTitle=\"true\"] { color: %3; font-family: 'Microsoft YaHei UI'; "
+        "font-size: 13px; font-weight: 500; }"
+        "QLabel[monoBadge=\"true\"] { color: %7; background: %6; "
+        "border: 1px solid %8; border-radius: 5px; padding: 2px 5px; "
+        "font-family: 'Consolas'; font-size: 11.5px; font-weight: 700; }"
+        "QLabel[keyBadge=\"true\"] { color: %7; background: %6; "
+        "border: 1px solid %8; border-radius: 5px; padding: 2px 8px; "
+        "font-family: 'Consolas', 'Microsoft YaHei UI'; font-size: 12px; "
+        "font-weight: 700; }"
+        "QLineEdit, QSpinBox, QComboBox, QKeySequenceEdit { background: %10; color: %3; "
+        "border: 1px solid %8; border-radius: 8px; padding: 5px 10px; "
+        "font-family: 'Microsoft YaHei UI'; font-size: 12.5px; }"
+        "QLineEdit:focus, QSpinBox:focus, QComboBox:focus, QKeySequenceEdit:focus { border-color: %7; }"
+        "QComboBox QAbstractItemView { background: %11; color: %3; "
+        "selection-background-color: %6; selection-color: %7; border: 1px solid %8; "
+        "border-radius: 6px; padding: 3px; }"
+        "QSlider::groove:horizontal { height: 5px; border-radius: 2.5px; "
+        "background: %12; }"
+        "QSlider::sub-page:horizontal { height: 5px; border-radius: 2.5px; "
+        "background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 %7, stop:1 %13); }"
+        "QSlider::handle:horizontal { width: 14px; height: 14px; margin: -5px 0; "
+        "border-radius: 7px; background: #FFFFFF; border: 2px solid %7; }"
+        "QPushButton[actionPill=\"true\"] { background: %9; color: %3; "
+        "border: 1px solid %8; border-radius: 6px; padding: 4px 14px; "
+        "font-family: 'Microsoft YaHei UI'; font-size: 12.5px; }"
+        "QPushButton[actionPill=\"true\"]:hover { background: %6; color: %7; "
+        "border-color: %7; }"
+        "QPushButton[chipBtn=\"true\"] { background: %9; color: %3; "
+        "border: 1px solid %8; border-radius: 5px; padding: 3px 9px; "
+        "font-family: 'Microsoft YaHei UI'; font-size: 11.5px; }"
+        "QPushButton[chipBtn=\"true\"]:hover { background: %6; color: %7; "
+        "border-color: %7; }"
+        "QPushButton[dangerPill=\"true\"] { background: rgba(255, 42, 133, 28); "
+        "color: #FF3B7F; border: 1px solid rgba(255, 42, 133, 120); "
+        "border-radius: 6px; padding: 4px 14px; "
+        "font-family: 'Microsoft YaHei UI'; font-size: 12.5px; }"
+        "QPushButton[dangerPill=\"true\"]:hover { background: #FF2A85; color: #FFFFFF; }"
+        "QPushButton[winCtrl=\"true\"], QPushButton#CloseBtn { border: none; "
+        "border-radius: 6px; color: %3; background: transparent; font-size: 15px; }"
+        "QPushButton[winCtrl=\"true\"]:hover { background: %5; color: %7; }"
+        "QPushButton#CloseBtn:hover { background: #FF2A85; color: #FFFFFF; }"
+        "QScrollArea { background: transparent; }"
+        "QScrollArea > QWidget > QWidget { background: transparent; }"
+        "QScrollBar:vertical { width: 5px; background: transparent; margin: 4px 2px; }"
+        "QScrollBar::handle:vertical { background: %8; border-radius: 2.5px; min-height: 28px; }"
+        "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }")
+        .arg(navBg,
+             divider,
+             text,
+             muted,
+             hoverBg,
+             accentSoft,
+             accent,
+             cardBorder,
+             chipBg,
+             inputBg,
+             pal.dark ? QStringLiteral("#0B1120") : QStringLiteral("#F4F9FF"),
+             trackOff,
+             accentSec));
+
+    updateColorSwatchStyles();
+
+    if (m_shell) {
+        m_shell->update();
+    }
+    for (QPushButton* b : m_navButtons) {
+        b->update();
+    }
+    for (QFrame* c : m_cards) {
+        c->update();
+    }
+    for (QCheckBox* chk : { m_startupCheck,
+                            m_keepTrayCheck,
+                            m_desktopNotifyCheck,
+                            m_toastCheck,
+                            m_fixedPathCheck,
+                            m_magnifierCheck,
+                            m_doubleClickCopyCheck,
+                            m_showHelpCheck,
+                            m_pinAntialiasCheck,
+                            m_pinDoubleClickCheck,
+                            m_ocrDirectCopyCheck,
+                            m_printScreenCheck }) {
+        if (chk) {
+            chk->update();
+        }
+    }
+    update();
+}
+
+bool ConfigWindow::eventFilter(QObject* watched, QEvent* event)
+{
+    const bool isTopNavArea = (watched == m_navPane);
+    if (watched == m_dragArea || isTopNavArea) {
+        if (event->type() == QEvent::MouseButtonPress) {
+            auto* me = static_cast<QMouseEvent*>(event);
+            if (me->button() == Qt::LeftButton &&
+                (!isTopNavArea || me->position().y() <= 68.0)) {
+                m_dragging = true;
+                m_dragOffset =
+                  me->globalPosition().toPoint() - frameGeometry().topLeft();
+                return true;
+            }
+        } else if (event->type() == QEvent::MouseMove) {
+            auto* me = static_cast<QMouseEvent*>(event);
+            if (m_dragging && (me->buttons() & Qt::LeftButton)) {
+                move(me->globalPosition().toPoint() - m_dragOffset);
+                return true;
+            }
+        } else if (event->type() == QEvent::MouseButtonRelease) {
+            m_dragging = false;
+        }
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
+void ConfigWindow::keyPressEvent(QKeyEvent* event)
+{
+    if (event->key() == Qt::Key_Escape) {
+        close();
+        event->accept();
+        return;
+    }
+    QWidget::keyPressEvent(event);
+}
+
+void ConfigWindow::showEvent(QShowEvent* event)
+{
+    QWidget::showEvent(event);
+    LiquidGlass::applyWin11Backdrop(this, LiquidGlass::isDarkTheme(), true);
+}
+
+void ConfigWindow::paintEvent(QPaintEvent*)
+{
 }

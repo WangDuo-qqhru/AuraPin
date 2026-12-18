@@ -20,6 +20,8 @@
 #include "widgets/capture/magnifierwidget.h"
 #include "widgets/capture/selectionwidget.h"
 
+#include <QElapsedTimer>
+#include <QMap>
 #include <QMessageBox>
 #include <QPointer>
 #include <QTimer>
@@ -37,6 +39,10 @@ class QNetworkReply;
 class ColorPicker;
 class NotifierBox;
 class HoverEventFilter;
+class SmartRegionDetector;
+class ToolPropertyBar;
+class SideQuickBar;
+class ShortcutOverlayWidget;
 #if !defined(DISABLE_UPDATE_CHECKER)
 class UpdateNotificationWidget;
 #endif
@@ -93,6 +99,17 @@ private slots:
     void onGridSizeChanged(int size);
 
     void startColorGrab();
+    void toggleShortcutOverlay();
+    void toggleCursorCapture();
+    void autoFitCurrentSelection();
+    void clearAllAnnotations();
+    void resetToHoverDetect();
+    void triggerPinAction();
+    void triggerShapeTool();
+    void triggerOcrAction();
+    void triggerLongCaptureAction();
+    void triggerRecordAction();
+    void triggerBeautifyAction();
 
 public:
     void removeToolObject(int index = -1);
@@ -110,6 +127,7 @@ protected:
     void resizeEvent(QResizeEvent* resizeEvent) override;
     void moveEvent(QMoveEvent* moveEvent) override;
     void changeEvent(QEvent* changeEvent) override;
+    bool event(QEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
 
 private:
@@ -136,6 +154,17 @@ private:
     void pushToolToStack();
     void makeChild(QWidget* w);
     void restoreCircleCountState();
+    void captureCursorSnapshot();
+    void rebuildBaseScreenshot();
+    void updateHoverDetection(const QPoint& pos, bool forceVisualOnly);
+    void lockHoverSelection(const QRect& rect);
+    void syncToolPropertyBar();
+    void repositionOverlayWidgets();
+    void drawDimensionBadge(QPainter& painter, const QRect& activeRect);
+    void copyActiveSelectionAndClose();
+    bool isMagnifierActive() const;
+    bool computeSelectedRects(QRect& outGlobalLogical,
+                              QRect& outPhysicalRect);
 
     QList<QShortcut*> newShortcut(const QKeySequence& key,
                                   QWidget* parent,
@@ -191,6 +220,7 @@ private:
     QPointer<CaptureToolButton> m_sizeIndButton;
     // Last pressed button
     QPointer<CaptureToolButton> m_activeButton;
+    QMap<CaptureTool::Type, CaptureToolButton*> m_buttonsByType;
     QPointer<CaptureTool> m_activeTool;
     bool m_activeToolIsMoved;
     QPointer<QWidget> m_toolWidget;
@@ -205,6 +235,10 @@ private:
     HoverEventFilter* m_eventFilter;
     SelectionWidget* m_selection;
     MagnifierWidget* m_magnifier;
+    SmartRegionDetector* m_smartDetector{ nullptr };
+    ToolPropertyBar* m_toolPropertyBar{ nullptr };
+    SideQuickBar* m_sideQuickBar{ nullptr };
+    ShortcutOverlayWidget* m_shortcutOverlay{ nullptr };
     QString m_helpMessage;
 
     SelectionWidget::SideType m_mouseOverHandle;
@@ -233,4 +267,17 @@ private:
     int m_gridSize{ 10 };
 
     bool m_clipboardWorkaroundDone{ false };
+
+    // Smart hover detection & modern cursor/hotkey state
+    bool m_hoverDetectMode{ false };
+    QVector<QRect> m_hoverCandidates;
+    int m_hoverCandidateIndex{ 0 };
+    QRect m_hoverRect;
+    QRect m_pressedHoverRect;
+    bool m_shiftPressedAlone{ false };
+    bool m_includeCursor{ false };
+    QPixmap m_rawBaseScreenshot;
+    QPixmap m_blurredBackdrop;
+    QPixmap m_cursorPixmap;
+    QPoint m_cursorGlobalTopLeft;
 };

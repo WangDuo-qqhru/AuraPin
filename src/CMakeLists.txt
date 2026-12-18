@@ -82,12 +82,13 @@ if(FLAMESHOT_ICON)
 endif()
 
 if (WIN32)
+    set_target_properties(flameshot PROPERTIES OUTPUT_NAME "AuraPin")
     add_executable(flameshot-cli)
     target_sources(
         flameshot-cli
         PRIVATE
         windows-cli.cpp)
-    set_target_properties(flameshot-cli PROPERTIES OUTPUT_NAME "flameshot-cli")
+    set_target_properties(flameshot-cli PROPERTIES OUTPUT_NAME "AuraPin-cli")
     target_link_options(flameshot-cli PRIVATE /SUBSYSTEM:CONSOLE)
     set_property(TARGET flameshot PROPERTY WIN32_EXECUTABLE true)
     # Getting error D8016 - /utf-8 automatically set by current cmake/msvc ?
@@ -112,6 +113,10 @@ add_subdirectory(core)
 add_subdirectory(utils)
 add_subdirectory(widgets)
 add_subdirectory(tools)
+add_subdirectory(ocr)
+add_subdirectory(longcapture)
+add_subdirectory(recording)
+add_subdirectory(beautify)
 
 
 set(FLAMESHOT_TS_FILES
@@ -268,6 +273,11 @@ if (WIN32)
     target_link_libraries(
             flameshot
             qhotkey
+            dwmapi
+            ole32
+            oleaut32
+            user32
+            gdi32
     )
 endif ()
 
@@ -288,8 +298,15 @@ if( DEFINED ENV{GIT_HASH})
     target_compile_definitions(flameshot PRIVATE FLAMESHOT_GIT_HASH="${FLAMESHOT_GIT_HASH}")
 elseif (GIT_FOUND)
     message("git found: ${GIT_EXECUTABLE} in version     ${GIT_VERSION_STRING}")
-    execute_process(COMMAND ${GIT_EXECUTABLE} rev-parse --short HEAD OUTPUT_VARIABLE FLAMESHOT_GIT_HASH)
-    string(REGEX REPLACE "\r*\n$" "" FLAMESHOT_GIT_HASH "${FLAMESHOT_GIT_HASH}")
+    execute_process(
+        COMMAND ${GIT_EXECUTABLE} rev-parse --short HEAD
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+        OUTPUT_VARIABLE FLAMESHOT_GIT_HASH
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+    )
+    if (NOT FLAMESHOT_GIT_HASH)
+        set(FLAMESHOT_GIT_HASH "-")
+    endif()
     target_compile_definitions(flameshot PRIVATE FLAMESHOT_GIT_HASH="${FLAMESHOT_GIT_HASH}")
     message("FLAMESHOT_GIT_HASH: ${FLAMESHOT_GIT_HASH}")
 else()

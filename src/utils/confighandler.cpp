@@ -38,11 +38,41 @@ bool verifyLaunchFile()
       "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run",
       QSettings::NativeFormat);
     bool res =
-      bootUpSettings.value("Flameshot").toString() ==
+      bootUpSettings.value("AuraPin").toString() ==
       QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
 #endif
     return res;
 }
+
+namespace {
+QString resolveAuraPinConfigFilePath()
+{
+    const QString appDir = QCoreApplication::applicationDirPath();
+    if (!appDir.isEmpty()) {
+        const QString candidate = appDir + QStringLiteral("/aurapin.ini");
+        bool writable = false;
+        if (QFile::exists(candidate)) {
+            QFile f(candidate);
+            writable = f.open(QIODevice::ReadWrite | QIODevice::Append);
+        } else {
+            const QString probe = appDir + QStringLiteral("/.aurapin_write_test");
+            QFile f(probe);
+            if (f.open(QIODevice::WriteOnly)) {
+                writable = true;
+                f.close();
+                QFile::remove(probe);
+            }
+        }
+        if (writable) {
+            return candidate;
+        }
+    }
+    const QString userDir =
+      QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
+    QDir().mkpath(userDir);
+    return userDir + QStringLiteral("/aurapin.ini");
+}
+} // namespace
 
 // VALUE HANDLING
 
@@ -75,8 +105,8 @@ bool verifyLaunchFile()
 static QMap<class QString, QSharedPointer<ValueHandler>>
         recognizedGeneralOptions = {
 //         KEY                            TYPE                 DEFAULT_VALUE
-    OPTION("showHelp"                    ,Bool               ( true          )),
-    OPTION("showSidePanelButton"         ,Bool               ( true          )),
+    OPTION("showHelp"                    ,Bool               ( false         )),
+    OPTION("showSidePanelButton"         ,Bool               ( false         )),
     OPTION("showDesktopNotification"     ,Bool               ( true          )),
     OPTION("showAbortNotification"       ,Bool               ( true          )),
     OPTION("disabledTrayIcon"            ,Bool               ( false         )),
@@ -85,8 +115,8 @@ static QMap<class QString, QSharedPointer<ValueHandler>>
     OPTION("checkForUpdates"             ,Bool               ( true          )),
 #endif
     OPTION("allowMultipleGuiInstances"   ,Bool               ( false         )),
-    OPTION("showMagnifier"               ,Bool               ( false         )),
-    OPTION("squareMagnifier"             ,Bool               ( false         )),
+    OPTION("showMagnifier"               ,Bool               ( true          )),
+    OPTION("squareMagnifier"             ,Bool               ( true          )),
     OPTION("autoCloseIdleDaemon"         ,Bool               ( false         )),
     OPTION("startupLaunch"               ,Bool               ( false         )),
     OPTION("showStartupLaunchMessage"    ,Bool               ( true          )),
@@ -108,9 +138,9 @@ static QMap<class QString, QSharedPointer<ValueHandler>>
     OPTION("undoLimit"                   ,BoundedInt         ( 0, 999, 100   )),
     // Interface tab
     OPTION("uiLanguage"                  ,String             ( "auto"        )),
-    OPTION("uiColor"                     ,Color              ( {116, 0, 150} )),
-    OPTION("contrastUiColor"             ,Color              ( {39, 0, 50}   )),
-    OPTION("contrastOpacity"             ,BoundedInt         ( 0, 255, 190   )),
+    OPTION("uiColor"                     ,Color              ( {43, 125, 233})),
+    OPTION("contrastUiColor"             ,Color              ( {26, 95, 196} )),
+    OPTION("contrastOpacity"             ,BoundedInt         ( 0, 255, 135   )),
     OPTION("buttons"                     ,ButtonList         ( {}            )),
     // Filename Editor tab
     OPTION("filenamePattern"             ,FilenamePattern    ( {}            )),
@@ -132,7 +162,7 @@ static QMap<class QString, QSharedPointer<ValueHandler>>
     OPTION("predefinedColorPaletteLarge", Bool               ( PREDEFINED_COLOR_PALETTE_LARGE )),
     // NOTE: If another tool size is added besides drawThickness and
     // drawFontSize, remember to update ConfigHandler::toolSize
-    OPTION("copyOnDoubleClick"           ,Bool               ( false         )),
+    OPTION("copyOnDoubleClick"           ,Bool               ( true          )),
     OPTION("uploadClientSecret"          ,String             ( "313baf0c7b4d3ff" )),
     OPTION("showSelectionGeometry"       , BoundedInt        ( 0, 5, 4       )),
     OPTION("showSelectionGeometryHideTime", LowerBoundedInt  ( 0, 3000       )),
@@ -158,13 +188,13 @@ static QMap<class QString, QSharedPointer<ValueHandler>>
 
 static QMap<QString, QSharedPointer<KeySequence>> recognizedShortcuts = {
 //           NAME                           DEFAULT_SHORTCUT
-    SHORTCUT("TYPE_PENCIL"              ,   "P"                     ),
-    SHORTCUT("TYPE_DRAWER"              ,   "D"                     ),
-    SHORTCUT("TYPE_ARROW"               ,   "A"                     ),
-    SHORTCUT("TYPE_SELECTION"           ,   "S"                     ),
-    SHORTCUT("TYPE_RECTANGLE"           ,   "R"                     ),
-    SHORTCUT("TYPE_CIRCLE"              ,   "C"                     ),
-    SHORTCUT("TYPE_MARKER"              ,   "M"                     ),
+    SHORTCUT("TYPE_PENCIL"              ,   "Shift+3"               ),
+    SHORTCUT("TYPE_DRAWER"              ,   "Shift+5"               ),
+    SHORTCUT("TYPE_ARROW"               ,   "Shift+4"               ),
+    SHORTCUT("TYPE_SELECTION"           ,   "Shift+1"               ),
+    SHORTCUT("TYPE_RECTANGLE"           ,   ""                      ),
+    SHORTCUT("TYPE_CIRCLE"              ,   "Shift+2"               ),
+    SHORTCUT("TYPE_MARKER"              ,   ""                      ),
     SHORTCUT("TYPE_MOVESELECTION"       ,   "Ctrl+M"                ),
     SHORTCUT("TYPE_UNDO"                ,   "Ctrl+Z"                ),
     SHORTCUT("TYPE_COPY"                ,   "Ctrl+C"                ),
@@ -178,12 +208,12 @@ static QMap<QString, QSharedPointer<KeySequence>> recognizedShortcuts = {
 #if !defined(Q_OS_MACOS)
     SHORTCUT("TYPE_OPEN_APP"            ,   "Ctrl+O"                ),
 #endif
-    SHORTCUT("TYPE_PIXELATE"            ,   "B"                     ),
-    SHORTCUT("TYPE_INVERT"              ,   "I"                     ),
-    SHORTCUT("TYPE_REDO"                ,   "Ctrl+Shift+Z"          ),
-    SHORTCUT("TYPE_TEXT"                ,   "T"                     ),
+    SHORTCUT("TYPE_PIXELATE"            ,   "Shift+8"               ),
+    SHORTCUT("TYPE_INVERT"              ,   ""                      ),
+    SHORTCUT("TYPE_REDO"                ,   "Ctrl+Y"                ),
+    SHORTCUT("TYPE_TEXT"                ,   "Shift+6"               ),
     SHORTCUT("TYPE_TOGGLE_PANEL"        ,   "Space"                 ),
-    SHORTCUT("TYPE_GRAB_COLOR"          ,   "G"                     ),
+    SHORTCUT("TYPE_GRAB_COLOR"          ,   ""                      ),
     SHORTCUT("TYPE_RESIZE_LEFT"         ,   "Shift+Left"            ),
     SHORTCUT("TYPE_RESIZE_RIGHT"        ,   "Shift+Right"           ),
     SHORTCUT("TYPE_RESIZE_UP"           ,   "Shift+Up"              ),
@@ -208,10 +238,21 @@ static QMap<QString, QSharedPointer<KeySequence>> recognizedShortcuts = {
 #else
     SHORTCUT("TYPE_DELETE_CURRENT_TOOL" ,   "Delete"                ),
 #endif
-    SHORTCUT("TYPE_PIN"                 ,                           ),
+    SHORTCUT("TYPE_PIN"                 ,   "Ctrl+T"                ),
     SHORTCUT("TYPE_SIZEINCREASE"        ,                           ),
     SHORTCUT("TYPE_SIZEDECREASE"        ,                           ),
-    SHORTCUT("TYPE_CIRCLECOUNT"         ,                           ),
+    SHORTCUT("TYPE_CIRCLECOUNT"         ,   "Shift+7"               ),
+    SHORTCUT("TYPE_OCR"                 ,   "Shift+C"               ),
+    SHORTCUT("TYPE_LONG_CAPTURE"        ,   "L"                     ),
+    SHORTCUT("TYPE_RECORD_SCREEN"       ,   "G"                     ),
+    SHORTCUT("TYPE_BEAUTIFY"            ,   "B"                     ),
+    SHORTCUT("TYPE_AUTO_FIT"            ,   "F"                     ),
+    SHORTCUT("TYPE_CLEAR_ANNOTATIONS"   ,   "Ctrl+Shift+Z"          ),
+    SHORTCUT("TYPE_TOGGLE_CURSOR"       ,   "`"                     ),
+    SHORTCUT("TYPE_COPY_COLOR"          ,   "C"                     ),
+    SHORTCUT("TYPE_TOGGLE_COORD_MODE"   ,   "P"                     ),
+    SHORTCUT("TYPE_TOGGLE_SHORTCUT_HELP",   "F1"                    ),
+    SHORTCUT("TYPE_LONG_AUTO_SCROLL"    ,   "Space"                 ),
     SHORTCUT("TYPE_CLOSE_ACTIVE_PIN_WINDOW"      ,   "Ctrl+Q"                ),
 };
 // clang-format on
@@ -225,8 +266,7 @@ ConfigHandler::ConfigHandler()
                qApp->organizationName(),
                qApp->applicationName())
 #else
-  : m_settings(qApp->applicationDirPath() + "/flameshot.ini",
-               QSettings::IniFormat)
+  : m_settings(resolveAuraPinConfigFilePath(), QSettings::IniFormat)
 #endif
 {
     static bool firstInitialization = true;
@@ -343,18 +383,20 @@ void ConfigHandler::setStartupLaunch(const bool start)
     if (start) {
         QString app_path =
           QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
-        bootUpSettings.setValue("Flameshot", app_path);
+        bootUpSettings.setValue("AuraPin", app_path);
+        bootUpSettings.remove("Flameshot");
 
         // set application workdir
-        bootUpPath.beginGroup("flameshot.exe");
+        bootUpPath.beginGroup("AuraPin.exe");
         bootUpPath.setValue("Path", QCoreApplication::applicationDirPath());
         bootUpPath.endGroup();
 
     } else {
+        bootUpSettings.remove("AuraPin");
         bootUpSettings.remove("Flameshot");
 
         // remove application workdir
-        bootUpPath.beginGroup("flameshot.exe");
+        bootUpPath.beginGroup("AuraPin.exe");
         bootUpPath.remove("");
         bootUpPath.endGroup();
     }
@@ -432,6 +474,77 @@ QString ConfigHandler::configFilePath() const
 
 // GENERIC GETTERS AND SETTERS
 
+namespace {
+QString normalizeShortcutForCompare(const QString& seq)
+{
+    const QString trimmed = seq.trimmed();
+    if (trimmed.isEmpty()) {
+        return {};
+    }
+    const QKeySequence ks(trimmed);
+    if (ks == QKeySequence(Qt::Key_Enter) || ks == QKeySequence(Qt::Key_Return)) {
+        return QStringLiteral("Return");
+    }
+    return ks.toString(QKeySequence::PortableText);
+}
+} // namespace
+
+QString ConfigHandler::shortcutScopeOf(const QString& actionName)
+{
+    if (actionName == QLatin1String("TYPE_CLOSE_ACTIVE_PIN_WINDOW")) {
+        return QStringLiteral("PinWindow");
+    }
+    if (actionName == QLatin1String("TYPE_LONG_AUTO_SCROLL")) {
+        return QStringLiteral("LongCapture");
+    }
+    return QStringLiteral("Capture");
+}
+
+QString ConfigHandler::defaultShortcut(const QString& actionName) const
+{
+    auto handler = recognizedShortcuts.value(actionName);
+    if (!handler) {
+        return {};
+    }
+    return handler->fallback().toString();
+}
+
+void ConfigHandler::resetAllShortcutsToDefault()
+{
+    m_skipNextErrorCheck = true;
+    m_settings.beginGroup(CONFIG_GROUP_SHORTCUTS);
+    for (const auto& k : m_settings.allKeys()) {
+        m_settings.remove(k);
+    }
+    m_settings.endGroup();
+    m_settings.sync();
+}
+
+QString ConfigHandler::findShortcutConflict(const QString& actionName,
+                                            const QString& shortcut)
+{
+    const QString normNew = normalizeShortcutForCompare(shortcut);
+    if (normNew.isEmpty()) {
+        return {};
+    }
+    const QString scope = shortcutScopeOf(actionName);
+    const auto allActions = recognizedShortcuts.keys();
+    for (const QString& otherAction : allActions) {
+        if (otherAction == actionName) {
+            continue;
+        }
+        if (shortcutScopeOf(otherAction) != scope) {
+            continue;
+        }
+        const QString existingNorm =
+          normalizeShortcutForCompare(this->shortcut(otherAction));
+        if (!existingNorm.isEmpty() && existingNorm == normNew) {
+            return otherAction;
+        }
+    }
+    return {};
+}
+
 bool ConfigHandler::setShortcut(const QString& actionName,
                                 const QString& shortcut)
 {
@@ -450,54 +563,54 @@ bool ConfigHandler::setShortcut(const QString& actionName,
         return false;
     }
 
-    bool errorFlag = false;
+    if (shortcut.isEmpty()) {
+        m_settings.beginGroup(CONFIG_GROUP_SHORTCUTS);
+        setValue(actionName, "");
+        m_settings.endGroup();
+        m_settings.sync();
+        return true;
+    }
+
+    if (reservedShortcuts.contains(QKeySequence(shortcut))) {
+        return false;
+    }
+
+    if (!findShortcutConflict(actionName, shortcut).isEmpty()) {
+        return false;
+    }
 
     m_settings.beginGroup(CONFIG_GROUP_SHORTCUTS);
-    if (shortcut.isEmpty()) {
-        setValue(actionName, "");
-    } else if (reservedShortcuts.contains(QKeySequence(shortcut))) {
-        // do not allow to set reserved shortcuts
-        errorFlag = true;
-    } else {
-        errorFlag = false;
-        // Make no difference for Return and Enter keys
-        QString newShortcut = KeySequence().value(shortcut).toString();
-        for (auto& otherAction : m_settings.allKeys()) {
-            if (actionName == otherAction) {
-                continue;
-            }
-            QString existingShortcut =
-              KeySequence().value(m_settings.value(otherAction)).toString();
-            if (newShortcut == existingShortcut) {
-                errorFlag = true;
-                goto done;
-            }
-        }
-        m_settings.setValue(actionName, KeySequence().value(shortcut));
-    }
-done:
+    m_skipNextErrorCheck = true;
+    m_settings.setValue(actionName, KeySequence().value(shortcut));
     m_settings.endGroup();
-    return !errorFlag;
+    m_settings.sync();
+    return true;
 }
 
 QString ConfigHandler::shortcut(const QString& actionName)
 {
     QString setting = CONFIG_GROUP_SHORTCUTS "/" + actionName;
-    QString shortcut = value(setting).toString();
+    QString shortcutVal = value(setting).toString();
     if (!m_settings.contains(setting)) {
-        // The action uses a shortcut that is a flameshot default
-        // (not set explicitly by user)
+        // The action uses a shortcut that is a default (not set explicitly by user)
+        const QString scope = shortcutScopeOf(actionName);
+        const QString normDefault = normalizeShortcutForCompare(shortcutVal);
         m_settings.beginGroup(CONFIG_GROUP_SHORTCUTS);
         for (auto& otherAction : m_settings.allKeys()) {
-            if (m_settings.value(otherAction) == shortcut) {
-                // We found an explicit shortcut - it will take precedence
+            if (otherAction == actionName || shortcutScopeOf(otherAction) != scope) {
+                continue;
+            }
+            if (!normDefault.isEmpty() &&
+                normalizeShortcutForCompare(m_settings.value(otherAction).toString()) ==
+                  normDefault) {
+                // We found an explicit shortcut in the same scope - it takes precedence
                 m_settings.endGroup();
                 return {};
             }
         }
         m_settings.endGroup();
     }
-    return shortcut;
+    return shortcutVal;
 }
 
 void ConfigHandler::setValue(const QString& key, const QVariant& value)
@@ -648,7 +761,9 @@ bool ConfigHandler::checkShortcutConflicts(AbstractLogger* log) const
             //   user wants to use flameshot's default shortcut for the action
             // - or the shortcuts for both actions are different
             if (!(value1.isEmpty() || !m_settings.contains(*key1) ||
-                  !m_settings.contains(*key2) || value1 != value2)) {
+                  !m_settings.contains(*key2) ||
+                  shortcutScopeOf(*key1) != shortcutScopeOf(*key2) ||
+                  value1 != value2)) {
                 ok = false;
                 if (log == nullptr) {
                     break;

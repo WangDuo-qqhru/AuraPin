@@ -13,23 +13,34 @@
 #include "config/cacheutils.h"
 #include "config/generalconf.h"
 #include "core/flameshot.h"
+#include "core/flameshotdaemon.h"
 #include "core/qguiappcurrentscreen.h"
 #include "tools/copy/copytool.h"
 #include "utils/abstractlogger.h"
+#include "utils/liquidglasstheme.h"
 #include "utils/screengrabber.h"
 #include "utils/screenshotsaver.h"
+#include "utils/shortcutmatcher.h"
+#include "utils/smartregiondetector.h"
 #include "widgets/capture/colorpicker.h"
 #include "widgets/capture/hovereventfilter.h"
 #include "widgets/capture/modificationcommand.h"
 #include "widgets/capture/notifierbox.h"
 #include "widgets/capture/overlaymessage.h"
+#include "widgets/capture/shortcutoverlaywidget.h"
+#include "widgets/capture/sidequickbar.h"
+#include "widgets/capture/toolpropertybar.h"
 #include "widgets/draggablewidgetmaker.h"
+#include "widgets/glasstoast.h"
 #include "widgets/orientablepushbutton.h"
 #include "widgets/panel/sidepanelwidget.h"
 #include "widgets/panel/utilitypanel.h"
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
+#include <QCoreApplication>
+#include <QCursor>
 #include <QDateTime>
 #include <QFontMetrics>
 #include <QMessageBox>
@@ -37,7 +48,17 @@
 #include <QPainter>
 #include <QScreen>
 #include <QShortcut>
+#include <QSignalBlocker>
 #include <QWindow>
+#include <algorithm>
+#include <cmath>
+
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 #if !defined(DISABLE_UPDATE_CHECKER)
 #include "widgets/updatenotificationwidget.h"
@@ -100,11 +121,17 @@ CaptureWidget::CaptureWidget(const CaptureRequest& req,
     m_xywhTimer.setSingleShot(true);
     setAttribute(Qt::WA_DeleteOnClose);
     setAttribute(Qt::WA_QuitOnClose, false);
+    setAttribute(Qt::WA_OpaquePaintEvent, true);
     m_opacity = m_config.contrastOpacity();
     m_uiColor = m_config.uiColor();
     m_contrastUiColor = m_config.contrastUiColor();
     setMouseTracking(true);
     initContext(fullScreen, req);
+
+    // Capture desktop windows and cursor snapshot BEFORE showing CaptureWidget
+    m_smartDetector = new SmartRegionDetector();
+    m_smartDetector->captureDesktopWindows();
+    captureCursorSnapshot();
 
     ScreenGrabber grabber;
     QScreen* selectedScreen = nullptr;
@@ -127,6 +154,7 @@ CaptureWidget::CaptureWidget(const CaptureRequest& req,
             // Error already logged in ScreenGrabber
             this->close();
         }
+        m_rawBaseScreenshot = m_context.screenshot;
         m_context.origScreenshot = m_context.screenshot;
 
         selectedScreen = grabber.getSelectedScreen();
@@ -165,6 +193,7 @@ CaptureWidget::CaptureWidget(const CaptureRequest& req,
         if (selectedScreen != nullptr && windowHandle()) {
             windowHandle()->setScreen(selectedScreen);
         }
+        m_selectedScreen = selectedScreen;
 #elif defined(Q_OS_MACOS)
         if (!ConfigHandler().useNativeFullscreen()) {
             setWindowFlags(Qt::WindowStaysOnTopHint | Qt::FramelessWindowHint |
@@ -201,6 +230,7 @@ CaptureWidget::CaptureWidget(const CaptureRequest& req,
             windowHandle()->setScreen(selectedScreen);
         }
         m_selectedScreen = selectedScreen;
+        m_selectedScreen = selectedScreen;
 #endif
     }
 
@@ -224,14 +254,121 @@ CaptureWidget::CaptureWidget(const CaptureRequest& req,
     m_buttonHandler = new ButtonHandler(this);
     m_buttonHandler->updateScreenRegions(areas);
     m_buttonHandler->hide();
+    connect(m_buttonHandler,
+            &ButtonHandler::ocrButtonClicked,
+            this,
+            &CaptureWidget::triggerOcrAction);
+    connect(m_buttonHandler,
+            &ButtonHandler::longCaptureButtonClicked,
+            this,
+            &CaptureWidget::triggerLongCaptureAction);
+    connect(m_buttonHandler,
+            &ButtonHandler::recordButtonClicked,
+            this,
+            &CaptureWidget::triggerRecordAction);
+    connect(m_buttonHandler,
+            &ButtonHandler::beautifyButtonClicked,
+            this,
+            &CaptureWidget::triggerBeautifyAction);
+    if (m_buttonHandler->toolbarWidget()) {
+        makeChild(m_buttonHandler->toolbarWidget());
+    }
 
     initButtons();
     initSelection(); // button handler must be initialized before
     initShortcuts(); // must be called after initSelection
-    // init magnify
+
+    // Initialize smart detector & frosted liquid glass backdrop
+    if (m_rawBaseScreenshot.isNull()) {
+        m_rawBaseScreenshot = m_context.screenshot;
+    }
+    m_smartDetector->setScreenshot(m_rawBaseScreenshot, pos());
+    m_blurredBackdrop = LiquidGlass::createBlurredBackdrop(m_rawBaseScreenshot);
+
+    // Modern overlay widgets (secondary property bar, side quick bar, F1 shortcut card)
+    m_toolPropertyBar = new ToolPropertyBar(this);
+    makeChild(m_toolPropertyBar);
+    connect(m_toolPropertyBar,
+            &ToolPropertyBar::shapeSwitchRequested,
+            this,
+            [this](CaptureTool::Type targetType, bool filled) {
+                m_context.shapeFilled = filled;
+                if (auto* btn = m_buttonsByType.value(targetType, nullptr)) {
+                    if (m_activeButton != btn) {
+                        setState(btn);
+                    } else {
+                        syncToolPropertyBar();
+                    }
+                }
+            });
+    connect(m_toolPropertyBar,
+            &ToolPropertyBar::fillChanged,
+            this,
+            [this](bool filled) {
+                m_context.shapeFilled = filled;
+                syncToolPropertyBar();
+            });
+    connect(m_toolPropertyBar,
+            &ToolPropertyBar::toolSizeRequested,
+            this,
+            [this](int newSize) { setToolSize(newSize); });
+    connect(m_toolPropertyBar,
+            &ToolPropertyBar::colorRequested,
+            this,
+            [this](const QColor& c) { setDrawColor(c); });
+    connect(m_toolPropertyBar,
+            &ToolPropertyBar::moreColorsRequested,
+            this,
+            [this](const QPoint& globalPos) {
+                showColorPicker(mapFromGlobal(globalPos));
+            });
+
+    m_sideQuickBar = new SideQuickBar(this);
+    makeChild(m_sideQuickBar);
+    connect(m_sideQuickBar,
+            &SideQuickBar::autoFitClicked,
+            this,
+            &CaptureWidget::autoFitCurrentSelection);
+    connect(m_sideQuickBar,
+            &SideQuickBar::selectAllClicked,
+            this,
+            &CaptureWidget::selectAll);
+    connect(m_sideQuickBar,
+            &SideQuickBar::toggleCursorClicked,
+            this,
+            &CaptureWidget::toggleCursorCapture);
+    connect(m_sideQuickBar,
+            &SideQuickBar::reselectClicked,
+            this,
+            &CaptureWidget::resetToHoverDetect);
+
+    m_shortcutOverlay = new ShortcutOverlayWidget(this);
+    m_shortcutOverlay->repositionInParent();
+    m_shortcutOverlay->setVisible(m_config.showHelp());
+
+    if (m_buttonHandler) {
+        m_buttonHandler->setGlassBackdrop(m_blurredBackdrop, size());
+    }
+    if (m_toolPropertyBar) {
+        m_toolPropertyBar->setGlassBackdrop(m_blurredBackdrop, size());
+    }
+    if (m_sideQuickBar) {
+        m_sideQuickBar->setGlassBackdrop(m_blurredBackdrop, size());
+    }
+    if (m_shortcutOverlay) {
+        m_shortcutOverlay->setGlassBackdrop(m_blurredBackdrop, size());
+    }
+
+    connect(m_buttonHandler,
+            &ButtonHandler::toolbarPositionUpdated,
+            this,
+            [this](const QRect&, bool) { repositionOverlayWidgets(); });
+
+    // init magnify (drawn directly inside CaptureWidget::paintEvent to prevent flicker)
     if (m_config.showMagnifier()) {
         m_magnifier = new MagnifierWidget(
           m_context.screenshot, m_uiColor, m_config.squareMagnifier(), this);
+        m_magnifier->hide();
     }
 
     // Init color picker
@@ -291,18 +428,21 @@ CaptureWidget::CaptureWidget(const CaptureRequest& req,
       m_context.fullscreen && !areas.isEmpty() ? areas.first() : rect();
     OverlayMessage::init(this, overlayArea);
 
-    if (m_config.showHelp()) {
-        initHelpMessage();
-        OverlayMessage::push(m_helpMessage);
-    }
-
     initQuitPrompt();
+
+    if (m_hoverDetectMode) {
+        updateHoverDetection(mapFromGlobal(QCursor::pos()), false);
+    } else if (m_selection && m_selection->isVisible()) {
+        repositionOverlayWidgets();
+    }
 
     updateCursor();
 }
 
 CaptureWidget::~CaptureWidget()
 {
+    delete m_smartDetector;
+    m_smartDetector = nullptr;
 #if defined(Q_OS_MACOS)
     for (QWidget* widget : qApp->topLevelWidgets()) {
         QString className(widget->metaObject()->className());
@@ -315,6 +455,10 @@ CaptureWidget::~CaptureWidget()
     }
 #endif
     if (m_captureDone) {
+        if (m_selection && m_selection->isVisible()) {
+            m_context.selection =
+              extendedRect(m_selection->geometry().intersected(rect()));
+        }
         auto lastRegion = m_selection->geometry();
         const qreal scale = m_context.screenshot.devicePixelRatio();
         lastRegion.setTop(lastRegion.top() * scale);
@@ -362,21 +506,34 @@ void CaptureWidget::initButtons()
         // must be enabled for SelectionWidget's eventFilter to work correctly
         b->setAttribute(Qt::WA_NoMousePropagation);
         makeChild(b);
+        m_buttonsByType[t] = b;
 
         switch (t) {
             case CaptureTool::TYPE_UNDO:
             case CaptureTool::TYPE_REDO:
+            case CaptureTool::TYPE_PIN:
+            case CaptureTool::TYPE_SELECTION:
                 // nothing to do, just skip non-dynamic buttons with existing
-                // hard coded slots
+                // custom handlers
                 break;
             default:
                 // Set shortcuts for a tool
                 QString shortcut =
                   ConfigHandler().shortcut(QVariant::fromValue(t).toString());
-                if (!shortcut.isNull()) {
+                if (!shortcut.isEmpty()) {
                     auto shortcuts = newShortcut(shortcut, this, nullptr);
                     for (auto* sc : shortcuts) {
                         connect(sc, &QShortcut::activated, this, [=, this]() {
+                            if (m_toolWidget ||
+                                (m_activeTool && m_activeTool->editMode())) {
+                                return;
+                            }
+                            if (m_hoverDetectMode) {
+                                if (m_hoverRect.isEmpty()) {
+                                    return;
+                                }
+                                lockHoverSelection(m_hoverRect);
+                            }
                             setState(b);
                         });
                     }
@@ -620,6 +777,7 @@ void CaptureWidget::uncheckActiveTool()
     releaseActiveTool();
     updateSelectionState();
     updateCursor();
+    syncToolPropertyBar();
 }
 
 void CaptureWidget::closeEvent(QCloseEvent* event)
@@ -778,10 +936,62 @@ void CaptureWidget::paintEvent(QPaintEvent* paintEvent)
     // draw inactive region
     drawInactiveRegion(&painter);
 
+    // Draw cyber-HUD hover-detection highlight box
+    if (m_hoverDetectMode && !m_hoverRect.isNull()) {
+        painter.save();
+        const auto pal = LiquidGlass::currentPalette();
+        const QRectF hb = QRectF(m_hoverRect).adjusted(0.5, 0.5, -0.5, -0.5);
+        painter.setBrush(Qt::NoBrush);
+        QColor halo = pal.accent;
+        halo.setAlpha(72);
+        painter.setPen(
+          QPen(halo, 3.0, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+        painter.drawRect(hb);
+        painter.setPen(
+          QPen(pal.accent, 1.6, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+        painter.drawRect(hb);
+
+        const qreal arm =
+          std::min(12.0, std::min(hb.width(), hb.height()) * 0.25);
+        painter.setPen(
+          QPen(pal.accentHover, 2.4, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+        const qreal l = hb.left(), t = hb.top(), r = hb.right(), b = hb.bottom();
+        painter.drawPolyline(
+          QPolygonF({ QPointF(l, t + arm), QPointF(l, t), QPointF(l + arm, t) }));
+        painter.drawPolyline(
+          QPolygonF({ QPointF(r - arm, t), QPointF(r, t), QPointF(r, t + arm) }));
+        painter.drawPolyline(
+          QPolygonF({ QPointF(l, b - arm), QPointF(l, b), QPointF(l + arm, b) }));
+        painter.drawPolyline(
+          QPolygonF({ QPointF(r - arm, b), QPointF(r, b), QPointF(r, b - arm) }));
+        painter.restore();
+    }
+
+    // Always draw modern top-left dimension & coordinate pill for active region
+    const QRect activeRect =
+      m_hoverDetectMode
+        ? m_hoverRect
+        : (m_selection && m_selection->isVisible()
+             ? m_selection->geometry().normalized()
+             : QRect());
+    if (!activeRect.isEmpty()) {
+        drawDimensionBadge(painter, activeRect);
+    }
+
+    // Draw pixel magnifier card directly in the same double-buffered paint pass
+    if (isMagnifierActive()) {
+        if (m_selection && m_selection->isVisible() && !m_hoverDetectMode) {
+            m_magnifier->setHasSelection(true);
+            m_magnifier->setSelectionOrigin(m_selection->geometry().topLeft());
+        } else {
+            m_magnifier->setHasSelection(false);
+        }
+        m_magnifier->paintOverlay(painter, m_context.mousePos, size());
+    }
+
     if (!isActiveWindow()) {
         drawErrorMessage(
-          tr("Flameshot has lost focus. Keyboard shortcuts won't "
-             "work until you click somewhere."),
+          QStringLiteral("AuraPin 失去焦点，点击画面任意处恢复快捷键响应"),
           &painter);
     } else if (m_configError) {
         drawErrorMessage(ConfigHandler().errorMessage(), &painter);
@@ -884,6 +1094,18 @@ void CaptureWidget::mousePressEvent(QMouseEvent* e)
         updateCursor();
         return;
     }
+
+    if (m_hoverDetectMode) {
+        if (e->button() == Qt::RightButton) {
+            close();
+            return;
+        } else if (e->button() == Qt::LeftButton) {
+            m_mouseIsClicked = true;
+            m_pressedHoverRect = m_hoverRect;
+            return;
+        }
+    }
+
     // reset object selection if capture area selection is active
     if (m_selection->getMouseSide(e->pos()) != SelectionWidget::CENTER) {
         m_panel->setActiveLayer(-1);
@@ -937,32 +1159,55 @@ void CaptureWidget::mouseDoubleClickEvent(QMouseEvent* event)
                 m_panel->setToolWidget(m_activeTool->configurationWidget());
             }
         }
+    } else if (m_hoverDetectMode && event->button() == Qt::LeftButton) {
+        const QRect target =
+          !m_pressedHoverRect.isEmpty() ? m_pressedHoverRect : m_hoverRect;
+        m_pressedHoverRect = QRect();
+        if (!target.isEmpty()) {
+            lockHoverSelection(target);
+            copyActiveSelectionAndClose();
+        }
     } else if (m_selection->geometry().contains(event->pos())) {
         if ((event->button() == Qt::LeftButton) &&
             (m_config.copyOnDoubleClick())) {
-            CopyTool copyTool;
-            connect(&copyTool,
-                    &CopyTool::requestAction,
-                    this,
-                    &CaptureWidget::handleToolSignal);
-            copyTool.pressed(m_context);
-            qApp->processEvents(QEventLoop::ExcludeUserInputEvents);
+            copyActiveSelectionAndClose();
         }
     }
 }
 
 void CaptureWidget::mouseMoveEvent(QMouseEvent* e)
 {
-    if (m_magnifier) {
-        if (!m_activeButton) {
-            m_magnifier->show();
-            m_magnifier->update();
-        } else {
-            m_magnifier->hide();
+    const QPoint prevMousePos = m_context.mousePos;
+    m_context.mousePos = e->pos();
+
+    if (m_hoverDetectMode) {
+        if (m_mouseIsClicked && (e->buttons() & Qt::LeftButton)) {
+            const int dragThreshold =
+              std::max(8, QApplication::startDragDistance());
+            if ((e->pos() - m_mousePressedPos).manhattanLength() >
+                dragThreshold) {
+                // Transition smoothly from hover detection to manual drag selection
+                m_hoverDetectMode = false;
+                m_hoverRect = QRect();
+                m_pressedHoverRect = QRect();
+                m_hoverCandidates.clear();
+                m_selection->beginSelectionDragAt(m_mousePressedPos);
+            }
+            return;
         }
+        const QRect prevHover = m_hoverRect;
+        updateHoverDetection(e->pos(), e->modifiers() & Qt::AltModifier);
+        if (m_hoverRect != prevHover ||
+            (isMagnifierActive() && m_context.mousePos != prevMousePos)) {
+            update();
+        }
+        updateCursor();
+        return;
     }
 
-    m_context.mousePos = e->pos();
+    if (isMagnifierActive() && m_context.mousePos != prevMousePos) {
+        update();
+    }
     if (e->buttons() != Qt::LeftButton) {
         updateTool(activeButtonTool());
         updateCursor();
@@ -1028,6 +1273,19 @@ void CaptureWidget::mouseMoveEvent(QMouseEvent* e)
 
 void CaptureWidget::mouseReleaseEvent(QMouseEvent* e)
 {
+    if (m_hoverDetectMode) {
+        if (e->button() == Qt::LeftButton && m_mouseIsClicked) {
+            m_mouseIsClicked = false;
+            const QRect target =
+              !m_pressedHoverRect.isEmpty() ? m_pressedHoverRect : m_hoverRect;
+            m_pressedHoverRect = QRect();
+            if (!target.isEmpty()) {
+                lockHoverSelection(target);
+            }
+        }
+        return;
+    }
+
     if (e->button() == Qt::LeftButton && m_colorPicker->isVisible()) {
         // Color picker
         if (m_colorPicker->isVisible() && m_panel->activeLayerIndex() >= 0 &&
@@ -1096,6 +1354,167 @@ void CaptureWidget::setToolSize(int size)
 
 void CaptureWidget::keyPressEvent(QKeyEvent* e)
 {
+    if (e->key() == Qt::Key_Shift && e->modifiers() == Qt::ShiftModifier) {
+        m_shiftPressedAlone = true;
+    } else {
+        m_shiftPressedAlone = false;
+    }
+
+    const bool textEditing =
+      (m_toolWidget != nullptr) || (m_activeTool && m_activeTool->editMode());
+
+    if (!textEditing) {
+        // Alt toggles visual-only detection immediately in hover mode
+        if (m_hoverDetectMode && e->key() == Qt::Key_Alt && !e->isAutoRepeat()) {
+            updateHoverDetection(mapFromGlobal(QCursor::pos()), true);
+        }
+
+        ConfigHandler cfg;
+
+        // 全部可自定义的非文字编辑期动作统一由此匹配，避免单键干扰文字工具输入
+        if (ShortcutMatcher::matches(
+              e, cfg.shortcut(QStringLiteral("TYPE_TOGGLE_SHORTCUT_HELP")))) {
+            toggleShortcutOverlay();
+            return;
+        }
+        if (ShortcutMatcher::matches(
+              e, cfg.shortcut(QStringLiteral("TYPE_CLEAR_ANNOTATIONS")))) {
+            clearAllAnnotations();
+            return;
+        }
+        if (ShortcutMatcher::matches(e, cfg.shortcut(QStringLiteral("TYPE_PIN")))) {
+            triggerPinAction();
+            return;
+        }
+        if (ShortcutMatcher::matches(
+              e, cfg.shortcut(QStringLiteral("TYPE_SELECTION")))) {
+            triggerShapeTool();
+            return;
+        }
+        if (ShortcutMatcher::matches(e, cfg.shortcut(QStringLiteral("TYPE_OCR")))) {
+            triggerOcrAction();
+            return;
+        }
+        if (ShortcutMatcher::matches(
+              e, cfg.shortcut(QStringLiteral("TYPE_TOGGLE_CURSOR")))) {
+            toggleCursorCapture();
+            return;
+        }
+        if (isMagnifierActive() &&
+            ShortcutMatcher::matches(
+              e, cfg.shortcut(QStringLiteral("TYPE_COPY_COLOR")))) {
+            const QString colorStr = m_magnifier->currentColorString();
+            QApplication::clipboard()->setText(colorStr);
+            if (m_notifierBox) {
+                m_notifierBox->move(mapFromGlobal(QCursor::pos()) +
+                                    QPoint(16, -24));
+                m_notifierBox->showMessage(
+                  QStringLiteral("已复制 %1").arg(colorStr));
+            }
+            GlassToast::showMessage(QStringLiteral("已复制颜色 %1").arg(colorStr));
+            return;
+        }
+        if (isMagnifierActive() &&
+            ShortcutMatcher::matches(
+              e, cfg.shortcut(QStringLiteral("TYPE_TOGGLE_COORD_MODE")))) {
+            m_magnifier->toggleCoordMode();
+            update();
+            return;
+        }
+        const bool acceptMatched =
+          ShortcutMatcher::matches(
+            e, cfg.shortcut(QStringLiteral("TYPE_ACCEPT"))) ||
+          (e->key() == Qt::Key_Enter &&
+           (e->modifiers() & ~Qt::KeypadModifier) == Qt::NoModifier);
+        if (acceptMatched) {
+            if (m_hoverDetectMode && !m_hoverRect.isEmpty()) {
+                lockHoverSelection(m_hoverRect);
+            }
+            if (m_selection && m_selection->isVisible()) {
+                if (auto* acceptBtn =
+                      m_buttonsByType.value(CaptureTool::TYPE_ACCEPT, nullptr)) {
+                    setState(acceptBtn);
+                } else {
+                    copyActiveSelectionAndClose();
+                }
+            }
+            return;
+        }
+        if (ShortcutMatcher::matches(
+              e, cfg.shortcut(QStringLiteral("TYPE_AUTO_FIT")))) {
+            if (m_hoverDetectMode && !m_hoverRect.isEmpty()) {
+                lockHoverSelection(m_hoverRect);
+            }
+            if (!m_hoverDetectMode && m_selection && m_selection->isVisible()) {
+                autoFitCurrentSelection();
+            }
+            return;
+        }
+        if (ShortcutMatcher::matches(
+              e, cfg.shortcut(QStringLiteral("TYPE_LONG_CAPTURE")))) {
+            triggerLongCaptureAction();
+            return;
+        }
+        if (ShortcutMatcher::matches(
+              e, cfg.shortcut(QStringLiteral("TYPE_RECORD_SCREEN")))) {
+            triggerRecordAction();
+            return;
+        }
+        if (ShortcutMatcher::matches(
+              e, cfg.shortcut(QStringLiteral("TYPE_BEAUTIFY")))) {
+            triggerBeautifyAction();
+            return;
+        }
+
+        // W / A / S / D: move cursor (hover) or nudge/resize locked selection
+        if (e->key() == Qt::Key_W || e->key() == Qt::Key_A ||
+            e->key() == Qt::Key_S || e->key() == Qt::Key_D) {
+            const bool noMod = (e->modifiers() == Qt::NoModifier);
+            const bool shiftOnly = (e->modifiers() == Qt::ShiftModifier);
+            if (noMod || shiftOnly) {
+                if (m_hoverDetectMode) {
+                    QPoint delta(0, 0);
+                    if (e->key() == Qt::Key_W)
+                        delta.setY(-1);
+                    else if (e->key() == Qt::Key_S)
+                        delta.setY(1);
+                    else if (e->key() == Qt::Key_A)
+                        delta.setX(-1);
+                    else if (e->key() == Qt::Key_D)
+                        delta.setX(1);
+                    QCursor::setPos(QCursor::pos() + delta);
+                    const QPoint localPos = mapFromGlobal(QCursor::pos());
+                    m_context.mousePos = localPos;
+                    updateHoverDetection(localPos, false);
+                    update();
+                    return;
+                } else if (m_selection && m_selection->isVisible() &&
+                           !m_activeButton) {
+                    if (shiftOnly) {
+                        if (e->key() == Qt::Key_W)
+                            m_selection->resizeUp();
+                        else if (e->key() == Qt::Key_S)
+                            m_selection->resizeDown();
+                        else if (e->key() == Qt::Key_A)
+                            m_selection->resizeLeft();
+                        else if (e->key() == Qt::Key_D)
+                            m_selection->resizeRight();
+                    } else {
+                        if (e->key() == Qt::Key_W)
+                            m_selection->moveUp();
+                        else if (e->key() == Qt::Key_S)
+                            m_selection->moveDown();
+                        else if (e->key() == Qt::Key_A)
+                            m_selection->moveLeft();
+                        else if (e->key() == Qt::Key_D)
+                            m_selection->moveRight();
+                    }
+                    return;
+                }
+            }
+        }
+    }
+
     // If the key is a digit, change the tool size
     bool ok;
     int digit = e->text().toInt(&ok);
@@ -1126,7 +1545,16 @@ void CaptureWidget::keyPressEvent(QKeyEvent* e)
 
 void CaptureWidget::keyReleaseEvent(QKeyEvent* e)
 {
-    if (e->key() == Qt::Key_Control) {
+    if (e->key() == Qt::Key_Shift && m_shiftPressedAlone) {
+        m_shiftPressedAlone = false;
+        if (isMagnifierActive()) {
+            m_magnifier->cycleColorFormat();
+            update();
+        }
+    } else if (e->key() == Qt::Key_Alt && m_hoverDetectMode && !e->isAutoRepeat()) {
+        updateHoverDetection(mapFromGlobal(QCursor::pos()), false);
+        update();
+    } else if (e->key() == Qt::Key_Control) {
         m_adjustmentButtonPressed = false;
         updateCursor();
     }
@@ -1134,6 +1562,23 @@ void CaptureWidget::keyReleaseEvent(QKeyEvent* e)
 
 void CaptureWidget::wheelEvent(QWheelEvent* e)
 {
+    // In hover detect mode, scroll wheel switches candidate hierarchy levels
+    if (m_hoverDetectMode && !m_hoverCandidates.isEmpty()) {
+        const int dy = e->angleDelta().y();
+        if (dy != 0) {
+            if (dy > 0) {
+                m_hoverCandidateIndex =
+                  (m_hoverCandidateIndex + 1) % m_hoverCandidates.size();
+            } else {
+                m_hoverCandidateIndex =
+                  (m_hoverCandidateIndex - 1 + m_hoverCandidates.size()) %
+                  m_hoverCandidates.size();
+            }
+            m_hoverRect = m_hoverCandidates.at(m_hoverCandidateIndex);
+            update();
+        }
+        return;
+    }
     /* Mouse scroll usually gives value 120, not more or less, just how many
      * times.
      * Touchpad gives the value 2 or more (usually 2-8), it doesn't give
@@ -1178,6 +1623,12 @@ void CaptureWidget::resizeEvent(QResizeEvent* e)
         m_panel->setFixedHeight(height());
         m_buttonHandler->updateScreenRegions(rect());
     }
+    if (m_shortcutOverlay) {
+        m_shortcutOverlay->repositionInParent();
+    }
+    if (m_magnifier) {
+        m_magnifier->setFixedSize(width(), height());
+    }
 }
 
 void CaptureWidget::moveEvent(QMoveEvent* e)
@@ -1201,6 +1652,27 @@ void CaptureWidget::changeEvent(QEvent* e)
         // used for the update rect
         update(QRect(bottomRight - QPoint(1000, 200), bottomRight));
     }
+}
+
+bool CaptureWidget::event(QEvent* e)
+{
+    if (e->type() == QEvent::KeyPress) {
+        auto* ke = static_cast<QKeyEvent*>(e);
+        const bool textEditing =
+          (m_toolWidget != nullptr) || (m_activeTool && m_activeTool->editMode());
+        if (!textEditing && m_hoverDetectMode && !m_hoverCandidates.isEmpty() &&
+            (ke->key() == Qt::Key_Tab || ke->key() == Qt::Key_Backtab)) {
+            const int step = (ke->key() == Qt::Key_Backtab) ? -1 : 1;
+            m_hoverCandidateIndex =
+              (m_hoverCandidateIndex + step + m_hoverCandidates.size()) %
+              m_hoverCandidates.size();
+            m_hoverRect = m_hoverCandidates.at(m_hoverCandidateIndex);
+            update();
+            ke->accept();
+            return true;
+        }
+    }
+    return QWidget::event(e);
 }
 
 void CaptureWidget::initContext(bool fullscreen, const CaptureRequest& req)
@@ -1357,9 +1829,16 @@ void CaptureWidget::initSelection()
         m_context.selection = extendedRect(constrainedToCaptureArea);
 
         m_buttonHandler->hide();
+        if (m_toolPropertyBar) {
+            m_toolPropertyBar->hide();
+        }
+        if (m_sideQuickBar) {
+            m_sideQuickBar->hide();
+        }
         updateCursor();
         updateSizeIndicator();
         OverlayMessage::pop();
+        update();
     });
     connect(m_selection, &SelectionWidget::geometrySettled, this, [this]() {
         if (m_selection->isVisibleTo(this)) {
@@ -1371,8 +1850,18 @@ void CaptureWidget::initSelection()
             }
             m_buttonHandler->updatePosition(m_selection->geometry());
             m_buttonHandler->show();
+            repositionOverlayWidgets();
         } else {
             m_buttonHandler->hide();
+            if (m_toolPropertyBar) {
+                m_toolPropertyBar->hide();
+            }
+            if (m_sideQuickBar) {
+                m_sideQuickBar->hide();
+            }
+            if (!m_hoverDetectMode && !m_activeButton && !m_toolWidget) {
+                resetToHoverDetect();
+            }
         }
     });
     connect(m_selection, &SelectionWidget::visibilityChanged, this, [this]() {
@@ -1389,6 +1878,8 @@ void CaptureWidget::initSelection()
     }
     m_selection->setGeometry(initialSelection);
     m_selection->setVisible(!initialSelection.isNull());
+    m_hoverDetectMode = initialSelection.isNull();
+    m_selection->setIgnoreMouse(m_hoverDetectMode);
     if (!initialSelection.isNull()) {
         m_context.selection = extendedRect(m_selection->geometry());
         emit m_selection->geometrySettled();
@@ -1437,6 +1928,7 @@ void CaptureWidget::setState(CaptureToolButton* b)
         updateCursor();
         updateSelectionState();
         updateTool(b->tool());
+        syncToolPropertyBar();
     }
 }
 
@@ -1560,6 +2052,7 @@ void CaptureWidget::onToolSizeChanged(int t)
     }
 
     // Force a repaint to prevent artifacting
+    syncToolPropertyBar();
     this->repaint();
 }
 
@@ -1579,6 +2072,7 @@ void CaptureWidget::setDrawColor(const QColor& c)
             toolItem->onColorChanged(c);
             drawToolsData();
         }
+        syncToolPropertyBar();
     }
 }
 
@@ -1628,8 +2122,21 @@ void CaptureWidget::onMoveCaptureToolDown(int captureToolIndex)
 
 void CaptureWidget::selectAll()
 {
-    m_selection->show();
-    m_selection->setGeometry(rect());
+    m_hoverDetectMode = false;
+    m_hoverRect = QRect();
+    m_pressedHoverRect = QRect();
+    m_hoverCandidates.clear();
+    {
+        QSignalBlocker blocker(m_selection);
+        m_selection->setIgnoreMouse(false);
+        m_selection->setGeometry(rect());
+        m_selection->show();
+        QCoreApplication::sendPostedEvents(m_selection, QEvent::Resize);
+        QCoreApplication::sendPostedEvents(m_selection, QEvent::Move);
+    }
+    m_context.selection =
+      extendedRect(m_selection->geometry().intersected(rect()));
+    updateSizeIndicator();
     emit m_selection->geometrySettled();
     m_buttonHandler->show();
     updateSelectionState();
@@ -1753,14 +2260,12 @@ void CaptureWidget::deleteCurrentTool()
 
 void CaptureWidget::updateSizeIndicator()
 {
-    if (m_config.showSelectionGeometry()) {
-        showxywh();
-    }
     if (m_sizeIndButton) {
         const QRect& selection = extendedSelection();
         m_sizeIndButton->setText(
           QStringLiteral("%1\n%2").arg(selection.width(), selection.height()));
     }
+    update();
 }
 
 void CaptureWidget::updateCursor()
@@ -2047,6 +2552,7 @@ void CaptureWidget::cancel()
     }
     m_selection->hide();
     emit m_selection->geometrySettled();
+    resetToHoverDetect();
 }
 
 QRect CaptureWidget::extendedSelection() const
@@ -2060,11 +2566,17 @@ QRect CaptureWidget::extendedSelection() const
 
 QRect CaptureWidget::extendedRect(const QRect& r) const
 {
-    auto devicePixelRatio = m_context.screenshot.devicePixelRatio();
-    return { static_cast<int>(r.left() * devicePixelRatio),
-             static_cast<int>(r.top() * devicePixelRatio),
-             static_cast<int>(r.width() * devicePixelRatio),
-             static_cast<int>(r.height() * devicePixelRatio) };
+    const qreal dpr = m_context.screenshot.devicePixelRatio() > 0.0
+                        ? m_context.screenshot.devicePixelRatio()
+                        : 1.0;
+    const QRect mapped(qRound(r.left() * dpr),
+                       qRound(r.top() * dpr),
+                       std::max(1, qRound(r.width() * dpr)),
+                       std::max(1, qRound(r.height() * dpr)));
+    if (m_context.screenshot.isNull()) {
+        return mapped;
+    }
+    return mapped.intersected(m_context.screenshot.rect());
 }
 
 QRect CaptureWidget::paddedUpdateRect(const QRect& r) const
@@ -2094,10 +2606,14 @@ void CaptureWidget::drawErrorMessage(const QString& msg, QPainter* painter)
 
 void CaptureWidget::drawInactiveRegion(QPainter* painter)
 {
+    painter->save();
     QColor overlayColor(0, 0, 0, m_opacity);
     painter->setBrush(overlayColor);
+    painter->setPen(Qt::NoPen);
     QRect r;
-    if (m_selection->isVisible()) {
+    if (m_hoverDetectMode && !m_hoverRect.isEmpty()) {
+        r = m_hoverRect.normalized();
+    } else if (m_selection->isVisible()) {
         r = m_selection->geometry().normalized();
     }
     QRegion grey(rect());
@@ -2105,4 +2621,613 @@ void CaptureWidget::drawInactiveRegion(QPainter* painter)
 
     painter->setClipRegion(grey);
     painter->drawRect(-1, -1, rect().width() + 1, rect().height() + 1);
+    painter->restore();
+}
+
+void CaptureWidget::captureCursorSnapshot()
+{
+#ifdef Q_OS_WIN
+    CURSORINFO ci{};
+    ci.cbSize = sizeof(ci);
+    if (!GetCursorInfo(&ci) || !(ci.flags & CURSOR_SHOWING) || !ci.hCursor) {
+        return;
+    }
+    ICONINFO ii{};
+    if (!GetIconInfo(ci.hCursor, &ii)) {
+        return;
+    }
+    const int cw = GetSystemMetrics(SM_CXCURSOR);
+    const int ch = GetSystemMetrics(SM_CYCURSOR);
+    QImage cursorImg(cw, ch, QImage::Format_ARGB32_Premultiplied);
+    cursorImg.fill(Qt::transparent);
+
+    HDC screenDC = GetDC(nullptr);
+    HDC memDC = CreateCompatibleDC(screenDC);
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = cw;
+    bmi.bmiHeader.biHeight = -ch; // top-down
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    void* bits = nullptr;
+    HBITMAP hBmp =
+      CreateDIBSection(screenDC, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (hBmp && bits) {
+        HGDIOBJ oldObj = SelectObject(memDC, hBmp);
+        memset(bits, 0, size_t(cw) * size_t(ch) * 4);
+        DrawIconEx(memDC, 0, 0, ci.hCursor, cw, ch, 0, nullptr, DI_NORMAL);
+        SelectObject(memDC, oldObj);
+        memcpy(cursorImg.bits(), bits, size_t(cw) * size_t(ch) * 4);
+
+        // If cursor is pure monochrome/XOR without alpha, fix alpha from mask
+        bool anyAlpha = false;
+        const QRgb* px = reinterpret_cast<const QRgb*>(cursorImg.constBits());
+        for (int i = 0; i < cw * ch; ++i) {
+            if (qAlpha(px[i]) != 0) {
+                anyAlpha = true;
+                break;
+            }
+        }
+        if (!anyAlpha) {
+            QImage onWhite(cw, ch, QImage::Format_RGB32);
+            QImage onBlack(cw, ch, QImage::Format_RGB32);
+            void* bitsW = nullptr;
+            HBITMAP bmpW = CreateDIBSection(
+              screenDC, &bmi, DIB_RGB_COLORS, &bitsW, nullptr, 0);
+            if (bmpW && bitsW) {
+                HGDIOBJ oldW = SelectObject(memDC, bmpW);
+                memset(bitsW, 0xFF, size_t(cw) * size_t(ch) * 4);
+                DrawIconEx(
+                  memDC, 0, 0, ci.hCursor, cw, ch, 0, nullptr, DI_NORMAL);
+                SelectObject(memDC, oldW);
+                memcpy(onWhite.bits(), bitsW, size_t(cw) * size_t(ch) * 4);
+            }
+            if (bmpW) {
+                DeleteObject(bmpW);
+            }
+            void* bitsB = nullptr;
+            HBITMAP bmpB = CreateDIBSection(
+              screenDC, &bmi, DIB_RGB_COLORS, &bitsB, nullptr, 0);
+            if (bmpB && bitsB) {
+                HGDIOBJ oldB = SelectObject(memDC, bmpB);
+                memset(bitsB, 0x00, size_t(cw) * size_t(ch) * 4);
+                DrawIconEx(
+                  memDC, 0, 0, ci.hCursor, cw, ch, 0, nullptr, DI_NORMAL);
+                SelectObject(memDC, oldB);
+                memcpy(onBlack.bits(), bitsB, size_t(cw) * size_t(ch) * 4);
+            }
+            if (bmpB) {
+                DeleteObject(bmpB);
+            }
+            for (int y = 0; y < ch; ++y) {
+                for (int x = 0; x < cw; ++x) {
+                    QRgb w = onWhite.pixel(x, y);
+                    QRgb b = onBlack.pixel(x, y);
+                    int diff = std::max({ std::abs(qRed(w) - qRed(b)),
+                                          std::abs(qGreen(w) - qGreen(b)),
+                                          std::abs(qBlue(w) - qBlue(b)) });
+                    int alpha = 255 - diff;
+                    cursorImg.setPixel(
+                      x, y, qRgba(qRed(b), qGreen(b), qBlue(b), alpha));
+                }
+            }
+        }
+    }
+    if (hBmp) {
+        DeleteObject(hBmp);
+    }
+    DeleteDC(memDC);
+    ReleaseDC(nullptr, screenDC);
+
+    if (ii.hbmMask)
+        DeleteObject(ii.hbmMask);
+    if (ii.hbmColor)
+        DeleteObject(ii.hbmColor);
+
+    m_cursorPixmap = QPixmap::fromImage(cursorImg);
+    const QPoint pt = QCursor::pos();
+    const qreal dpr = m_rawBaseScreenshot.devicePixelRatio() > 0.0
+                        ? m_rawBaseScreenshot.devicePixelRatio()
+                        : qApp->devicePixelRatio();
+    if (dpr > 0.0) {
+        m_cursorPixmap.setDevicePixelRatio(dpr);
+    }
+    m_cursorGlobalTopLeft =
+      pt - QPoint(qRound(ii.xHotspot / dpr), qRound(ii.yHotspot / dpr));
+#endif
+}
+
+void CaptureWidget::rebuildBaseScreenshot()
+{
+    m_context.origScreenshot = m_rawBaseScreenshot;
+    if (m_includeCursor && !m_cursorPixmap.isNull()) {
+        QPainter p(&m_context.origScreenshot);
+        p.drawPixmap(m_cursorGlobalTopLeft - pos(), m_cursorPixmap);
+    }
+    m_blurredBackdrop =
+      LiquidGlass::createBlurredBackdrop(m_context.origScreenshot);
+    if (m_buttonHandler) {
+        m_buttonHandler->setGlassBackdrop(m_blurredBackdrop, size());
+    }
+    if (m_toolPropertyBar) {
+        m_toolPropertyBar->setGlassBackdrop(m_blurredBackdrop, size());
+    }
+    if (m_sideQuickBar) {
+        m_sideQuickBar->setGlassBackdrop(m_blurredBackdrop, size());
+    }
+    if (m_shortcutOverlay) {
+        m_shortcutOverlay->setGlassBackdrop(m_blurredBackdrop, size());
+    }
+    drawToolsData();
+    if (m_magnifier) {
+        m_magnifier->updateScreenshot(m_context.screenshot);
+        m_magnifier->update();
+    }
+    update();
+}
+
+void CaptureWidget::updateHoverDetection(const QPoint& pos, bool forceVisualOnly)
+{
+    if (!m_smartDetector || !m_hoverDetectMode) {
+        return;
+    }
+
+    const QVector<QRect> regions =
+      m_smartDetector->detectRegionsAt(pos, forceVisualOnly);
+    if (regions != m_hoverCandidates) {
+        m_hoverCandidates = regions;
+        m_hoverCandidateIndex = 0;
+    }
+    QRect nextHover;
+    if (!m_hoverCandidates.isEmpty()) {
+        m_hoverCandidateIndex =
+          qBound(0, m_hoverCandidateIndex, m_hoverCandidates.size() - 1);
+        nextHover = m_hoverCandidates.at(m_hoverCandidateIndex);
+    }
+    if (nextHover != m_hoverRect) {
+        m_hoverRect = nextHover;
+        update();
+    }
+}
+
+bool CaptureWidget::isMagnifierActive() const
+{
+    return m_magnifier && !m_activeButton &&
+           !(m_panel && m_panel->activeLayerIndex() >= 0) &&
+           !(m_colorPicker && m_colorPicker->isVisible());
+}
+
+void CaptureWidget::lockHoverSelection(const QRect& rect)
+{
+    const QRect target = rect.intersected(this->rect());
+    if (target.isEmpty()) {
+        return;
+    }
+    m_hoverDetectMode = false;
+    m_hoverRect = QRect();
+    m_pressedHoverRect = QRect();
+    m_hoverCandidates.clear();
+    {
+        QSignalBlocker blocker(m_selection);
+        m_selection->setIgnoreMouse(false);
+        m_selection->setGeometry(target);
+        m_selection->show();
+        // Flush synchronous Resize/Move so updateAreas() completes while
+        // geometryChanged signals are still blocked (prevents hiding toolbars).
+        QCoreApplication::sendPostedEvents(m_selection, QEvent::Resize);
+        QCoreApplication::sendPostedEvents(m_selection, QEvent::Move);
+    }
+    m_context.selection =
+      extendedRect(m_selection->geometry().intersected(this->rect()));
+    updateSizeIndicator();
+    emit m_selection->geometrySettled();
+    updateCursor();
+    update();
+}
+
+void CaptureWidget::syncToolPropertyBar()
+{
+    const CaptureTool::Type activeType = activeButtonToolType();
+
+    if (auto* selBtn = m_buttonsByType.value(CaptureTool::TYPE_SELECTION, nullptr)) {
+        if (activeType == CaptureTool::TYPE_RECTANGLE) {
+            selBtn->setSelected(true);
+        } else if (m_activeButton != selBtn) {
+            selBtn->setSelected(false);
+        }
+    }
+
+    if (activeType == CaptureTool::TYPE_RECTANGLE) {
+        m_context.shapeFilled = true;
+    } else if (activeType == CaptureTool::TYPE_SELECTION) {
+        m_context.shapeFilled = false;
+    }
+
+    if (m_toolPropertyBar) {
+        m_toolPropertyBar->syncState(
+          activeType, m_context.shapeFilled, m_context.toolSize, m_context.color);
+        repositionOverlayWidgets();
+    }
+}
+
+void CaptureWidget::repositionOverlayWidgets()
+{
+    if (m_selection && m_selection->isVisible() && !m_hoverDetectMode) {
+        const QRect selGeom = m_selection->geometry();
+        if (m_sideQuickBar) {
+            m_sideQuickBar->updatePosition(selGeom, rect());
+        }
+        if (m_toolPropertyBar && m_buttonHandler && m_buttonHandler->isVisible()) {
+            m_toolPropertyBar->reposition(m_buttonHandler->toolbarGeometry(),
+                                          m_buttonHandler->isPlacedAboveSelection(),
+                                          rect());
+        }
+    } else {
+        if (m_sideQuickBar) {
+            m_sideQuickBar->hide();
+        }
+        if (m_toolPropertyBar) {
+            m_toolPropertyBar->hide();
+        }
+    }
+}
+
+void CaptureWidget::drawDimensionBadge(QPainter& painter,
+                                       const QRect& activeRect)
+{
+    const qreal scale = m_context.screenshot.devicePixelRatio();
+    const int px = qRound(activeRect.left() * scale);
+    const int py = qRound(activeRect.top() * scale);
+    const int pw = std::max(1, qRound(activeRect.width() * scale));
+    const int ph = std::max(1, qRound(activeRect.height() * scale));
+
+    const QString text =
+      QStringLiteral("%1,%2  |  %3 × %4 px").arg(px).arg(py).arg(pw).arg(ph);
+
+    painter.save();
+    QFont badgeFont(QStringLiteral("Consolas"), 9);
+    badgeFont.setWeight(QFont::DemiBold);
+    painter.setFont(badgeFont);
+    QFontMetrics fm(badgeFont);
+    const int w = fm.horizontalAdvance(text) + 18;
+    const int h = 23;
+
+    int bx = qBound(4, activeRect.left(), std::max(4, width() - w - 4));
+    int by = activeRect.top() - h - 5;
+    if (by < 4) {
+        by = qBound(4, activeRect.top() + 6, std::max(4, height() - h - 4));
+        bx = qBound(4, activeRect.left() + 6, std::max(4, width() - w - 4));
+    }
+
+    QRectF pill(bx, by, w, h);
+    const auto pal = LiquidGlass::currentPalette();
+    LiquidGlass::paintFrostedPanel(
+      painter, pill, 7.0, m_blurredBackdrop, size(), QPoint(0, 0), pal);
+
+    painter.setPen(pal.accent);
+    painter.drawText(pill, Qt::AlignCenter, text);
+    painter.restore();
+}
+
+void CaptureWidget::copyActiveSelectionAndClose()
+{
+    if (m_selection && m_selection->isVisible()) {
+        m_context.selection =
+          extendedRect(m_selection->geometry().intersected(rect()));
+    }
+    CopyTool copyTool;
+    connect(&copyTool,
+            &CopyTool::requestAction,
+            this,
+            &CaptureWidget::handleToolSignal);
+    copyTool.pressed(m_context);
+    qApp->processEvents(QEventLoop::ExcludeUserInputEvents);
+}
+
+void CaptureWidget::toggleShortcutOverlay()
+{
+    if (!m_shortcutOverlay) {
+        return;
+    }
+    m_shortcutOverlay->setVisible(!m_shortcutOverlay->isVisible());
+}
+
+void CaptureWidget::toggleCursorCapture()
+{
+    m_includeCursor = !m_includeCursor;
+    if (m_sideQuickBar) {
+        m_sideQuickBar->setCursorIncluded(m_includeCursor);
+    }
+    rebuildBaseScreenshot();
+}
+
+void CaptureWidget::autoFitCurrentSelection()
+{
+    if (m_hoverDetectMode || !m_selection || !m_selection->isVisible() ||
+        m_rawBaseScreenshot.isNull()) {
+        return;
+    }
+    const qreal dpr = m_rawBaseScreenshot.devicePixelRatio() > 0.0
+                        ? m_rawBaseScreenshot.devicePixelRatio()
+                        : 1.0;
+    const QRect curLog = m_selection->geometry().normalized();
+    const QRect curImg(qRound(curLog.x() * dpr),
+                       qRound(curLog.y() * dpr),
+                       std::max(1, qRound(curLog.width() * dpr)),
+                       std::max(1, qRound(curLog.height() * dpr)));
+    const QImage img = m_rawBaseScreenshot.toImage();
+
+    QRect targetImg = SmartRegionDetector::shrinkRectToContent(img, curImg);
+    auto closeEnough = [](const QRect& a, const QRect& b) {
+        return std::abs(a.left() - b.left()) <= 4 &&
+               std::abs(a.top() - b.top()) <= 4 &&
+               std::abs(a.right() - b.right()) <= 4 &&
+               std::abs(a.bottom() - b.bottom()) <= 4;
+    };
+    if (closeEnough(targetImg, curImg)) {
+        targetImg = SmartRegionDetector::expandRectToBorder(img, curImg);
+    }
+
+    QRect targetLog(qRound(targetImg.x() / dpr),
+                    qRound(targetImg.y() / dpr),
+                    std::max(8, qRound(targetImg.width() / dpr)),
+                    std::max(8, qRound(targetImg.height() / dpr)));
+    targetLog = targetLog.intersected(rect());
+    if (targetLog.width() >= 8 && targetLog.height() >= 8 &&
+        !closeEnough(targetLog, curLog)) {
+        m_selection->setGeometryAnimated(targetLog);
+    }
+}
+
+void CaptureWidget::clearAllAnnotations()
+{
+    if (m_captureToolObjects.size() == 0 && !m_activeTool) {
+        return;
+    }
+    commitCurrentTool();
+    m_captureToolObjectsBackup = m_captureToolObjects;
+    m_captureToolObjects.clear();
+    pushObjectsStateToUndoStack();
+    if (m_panel) {
+        m_panel->setActiveLayer(-1);
+    }
+    drawToolsData();
+    updateLayersPanel();
+    restoreCircleCountState();
+    update();
+}
+
+void CaptureWidget::resetToHoverDetect()
+{
+    if (m_activeButton != nullptr) {
+        uncheckActiveTool();
+    }
+    if (m_panel) {
+        m_panel->setActiveLayer(-1);
+    }
+    m_hoverDetectMode = true;
+    m_pressedHoverRect = QRect();
+    m_selection->hide();
+    m_selection->setIgnoreMouse(true);
+    m_buttonHandler->hide();
+    if (m_toolPropertyBar) {
+        m_toolPropertyBar->hide();
+    }
+    if (m_sideQuickBar) {
+        m_sideQuickBar->hide();
+    }
+    updateHoverDetection(mapFromGlobal(QCursor::pos()), false);
+    updateCursor();
+    update();
+}
+
+void CaptureWidget::triggerPinAction()
+{
+    if (m_hoverDetectMode && !m_hoverRect.isEmpty()) {
+        lockHoverSelection(m_hoverRect);
+    }
+    if (auto* btn = m_buttonsByType.value(CaptureTool::TYPE_PIN, nullptr)) {
+        setState(btn);
+    }
+}
+
+void CaptureWidget::triggerShapeTool()
+{
+    m_shiftPressedAlone = false;
+    if (m_hoverDetectMode && !m_hoverRect.isEmpty()) {
+        lockHoverSelection(m_hoverRect);
+    }
+    if (m_toolWidget || (m_activeTool && m_activeTool->editMode())) {
+        return;
+    }
+    CaptureTool::Type target = m_context.shapeFilled
+                                 ? CaptureTool::TYPE_RECTANGLE
+                                 : CaptureTool::TYPE_SELECTION;
+    if (auto* btn = m_buttonsByType.value(target, nullptr)) {
+        setState(btn);
+    }
+}
+
+void CaptureWidget::triggerOcrAction()
+{
+    m_shiftPressedAlone = false;
+    if (m_toolWidget || (m_activeTool && m_activeTool->editMode())) {
+        return;
+    }
+    if (m_activeTool) {
+        commitCurrentTool();
+    }
+    if (m_hoverDetectMode && !m_hoverRect.isEmpty()) {
+        lockHoverSelection(m_hoverRect);
+    }
+    if (!m_selection || !m_selection->isVisible() ||
+        m_context.selection.isEmpty()) {
+        return;
+    }
+    const QPixmap capture = pixmap();
+    if (capture.isNull()) {
+        return;
+    }
+    m_captureDone = true;
+    hide();
+    FlameshotDaemon::runOcr(capture);
+    close();
+}
+
+bool CaptureWidget::computeSelectedRects(QRect& outGlobalLogical,
+                                         QRect& outPhysicalRect)
+{
+    m_shiftPressedAlone = false;
+    if (m_toolWidget || (m_activeTool && m_activeTool->editMode())) {
+        return false;
+    }
+    if (m_activeTool) {
+        commitCurrentTool();
+    }
+    if (m_hoverDetectMode && !m_hoverRect.isEmpty()) {
+        lockHoverSelection(m_hoverRect);
+    }
+    if (!m_selection || !m_selection->isVisible()) {
+        return false;
+    }
+    const QRect localSel = m_selection->geometry().normalized();
+    if (!localSel.isValid() || localSel.width() < 4 || localSel.height() < 4) {
+        return false;
+    }
+
+    const QPoint globalTopLeft = mapToGlobal(localSel.topLeft());
+    outGlobalLogical = QRect(globalTopLeft, localSel.size());
+
+    QScreen* scr = m_selectedScreen;
+    if (!scr) {
+        scr = QGuiApplication::screenAt(outGlobalLogical.center());
+    }
+    if (!scr) {
+        scr = QGuiApplication::primaryScreen();
+    }
+
+#ifdef Q_OS_WIN
+    struct MonItem
+    {
+        QRect phys;
+        QString dev;
+    };
+    QVector<MonItem> mons;
+    EnumDisplayMonitors(
+      nullptr,
+      nullptr,
+      [](HMONITOR hMon, HDC, LPRECT lprc, LPARAM data) -> BOOL {
+          auto* list = reinterpret_cast<QVector<MonItem>*>(data);
+          MONITORINFOEXW mi{};
+          mi.cbSize = sizeof(mi);
+          QString dev;
+          if (GetMonitorInfoW(hMon, &mi)) {
+              dev = QString::fromWCharArray(mi.szDevice);
+          }
+          list->append({ QRect(lprc->left,
+                               lprc->top,
+                               lprc->right - lprc->left,
+                               lprc->bottom - lprc->top),
+                         dev });
+          return TRUE;
+      },
+      reinterpret_cast<LPARAM>(&mons));
+
+    if (scr && !mons.isEmpty()) {
+        QRect matchedPhys;
+        for (const auto& m : mons) {
+            if (!m.dev.isEmpty() && m.dev == scr->name()) {
+                matchedPhys = m.phys;
+                break;
+            }
+        }
+        const QRect scrGeo = scr->geometry();
+        if (matchedPhys.isValid() && scrGeo.isValid()) {
+            const double sx =
+              static_cast<double>(matchedPhys.width()) / scrGeo.width();
+            const double sy =
+              static_cast<double>(matchedPhys.height()) / scrGeo.height();
+            const int pxL =
+              matchedPhys.left() +
+              qRound((outGlobalLogical.left() - scrGeo.left()) * sx);
+            const int pxT =
+              matchedPhys.top() +
+              qRound((outGlobalLogical.top() - scrGeo.top()) * sy);
+            const int pxR =
+              matchedPhys.left() +
+              qRound((outGlobalLogical.left() + outGlobalLogical.width() -
+                      scrGeo.left()) *
+                     sx);
+            const int pxB =
+              matchedPhys.top() +
+              qRound((outGlobalLogical.top() + outGlobalLogical.height() -
+                      scrGeo.top()) *
+                     sy);
+            outPhysicalRect =
+              QRect(pxL, pxT, std::max(2, pxR - pxL), std::max(2, pxB - pxT));
+            return true;
+        }
+    }
+#endif
+
+    const qreal dpr = scr ? scr->devicePixelRatio() : devicePixelRatioF();
+    const QPoint scrTopLeft = scr ? scr->geometry().topLeft() : QPoint(0, 0);
+    outPhysicalRect = QRect(
+      scrTopLeft.x() + qRound((outGlobalLogical.left() - scrTopLeft.x()) * dpr),
+      scrTopLeft.y() + qRound((outGlobalLogical.top() - scrTopLeft.y()) * dpr),
+      std::max(2, qRound(outGlobalLogical.width() * dpr)),
+      std::max(2, qRound(outGlobalLogical.height() * dpr)));
+    return true;
+}
+
+void CaptureWidget::triggerLongCaptureAction()
+{
+    QRect logicalRect;
+    QRect physicalRect;
+    if (!computeSelectedRects(logicalRect, physicalRect)) {
+        return;
+    }
+    hide();
+    close();
+    FlameshotDaemon::startLongCapture(logicalRect, physicalRect);
+}
+
+void CaptureWidget::triggerRecordAction()
+{
+    QRect logicalRect;
+    QRect physicalRect;
+    if (!computeSelectedRects(logicalRect, physicalRect)) {
+        return;
+    }
+    hide();
+    close();
+    FlameshotDaemon::startRecording(logicalRect, physicalRect);
+}
+
+void CaptureWidget::triggerBeautifyAction()
+{
+    m_shiftPressedAlone = false;
+    if (m_toolWidget || (m_activeTool && m_activeTool->editMode())) {
+        return;
+    }
+    if (m_activeTool) {
+        commitCurrentTool();
+    }
+    if (m_hoverDetectMode && !m_hoverRect.isEmpty()) {
+        lockHoverSelection(m_hoverRect);
+    }
+    if (!m_selection || !m_selection->isVisible() ||
+        m_context.selection.isEmpty()) {
+        return;
+    }
+    const QPixmap capture = pixmap();
+    if (capture.isNull()) {
+        return;
+    }
+    m_captureDone = true;
+    hide();
+    FlameshotDaemon::openBeautify(capture);
+    close();
 }

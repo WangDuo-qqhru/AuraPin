@@ -4,13 +4,15 @@
 #pragma once
 
 #include "capturetoolbutton.h"
+#include <QFrame>
 #include <QObject>
-#include <QRegion>
+#include <QRect>
 #include <QVector>
 
 class CaptureToolButton;
-class QRect;
 class QPoint;
+class QPushButton;
+class QWidget;
 
 class ButtonHandler : public QObject
 {
@@ -31,49 +33,41 @@ public:
     void updateScreenRegions(const QVector<QRect>& rects);
     void updateScreenRegions(const QRect& rect);
 
+    QRect toolbarGeometry() const;
+    bool isPlacedAboveSelection() const { return m_placedAbove; }
+    QWidget* toolbarWidget() const;
+    void setGlassBackdrop(const QPixmap& blurred, const QSize& canvasSize);
+
+signals:
+    void toolbarPositionUpdated(const QRect& toolbarRect, bool placedAbove);
+    void ocrButtonClicked();
+    void longCaptureButtonClicked();
+    void recordButtonClicked();
+    void beautifyButtonClicked();
+
 public slots:
     void updatePosition(const QRect& selection);
     void hide();
     void show();
 
 private:
-    QVector<QPoint> horizontalPoints(const QPoint& center,
-                                     const int elements,
-                                     const bool leftToRight) const;
-    QVector<QPoint> verticalPoints(const QPoint& center,
-                                   const int elements,
-                                   const bool upToDown) const;
-
-    int calculateShift(int elements, bool reverse) const;
-
     QRect intersectWithAreas(const QRect& rect);
+    void init();
+    void rebuildToolbarLayout();
 
+    QWidget* m_parentWidget{ nullptr };
+    QFrame* m_toolbar{ nullptr };
+    QPixmap m_blurredBackdrop;
+    QSize m_canvasSize;
+    QPushButton* m_ocrBtn{ nullptr };
+    QPushButton* m_longCaptureBtn{ nullptr };
+    QPushButton* m_recordBtn{ nullptr };
+    QPushButton* m_beautifyBtn{ nullptr };
     QVector<CaptureToolButton*> m_vectorButtons;
-
+    QVector<QFrame*> m_separators;
     QVector<QRect> m_screenRegions;
-
     QRect m_selection;
 
-    int m_separator;
-    int m_buttonExtendedSize;
-    int m_buttonBaseSize;
-
-    bool m_buttonsAreInside;
-    bool m_blockedRight;
-    bool m_blockedLeft;
-    bool m_blockedBotton;
-    bool m_blockedTop;
-    bool m_oneHorizontalBlocked;
-    bool m_horizontalyBlocked;
-    bool m_allSidesBlocked;
-
-    // aux methods
-    void init();
-    void resetRegionTrack();
-    void updateBlockedSides();
-    void expandSelection();
-    void positionButtonsInside(int index);
-    void ensureSelectionMinimumSize();
-    void moveButtonsToPoints(const QVector<QPoint>& points, int& index);
-    void adjustHorizontalCenter(QPoint& center);
+    bool m_buttonsAreInside{ false };
+    bool m_placedAbove{ false };
 };

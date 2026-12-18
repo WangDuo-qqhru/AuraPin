@@ -28,7 +28,9 @@
 #endif
 
 #include <QApplication>
+#include <QDataStream>
 #include <QDir>
+#include <QIODevice>
 #include <QLibraryInfo>
 #include <QNetworkProxyFactory>
 #include <QSharedMemory>
@@ -95,7 +97,7 @@ int requestCaptureAndWait(const CaptureRequest& req)
 
 QSharedMemory* guiMutexLock()
 {
-    QString key = "org.flameshot.Flameshot-" APP_VERSION;
+    QString key = "org.aurapin.AuraPin-" APP_VERSION;
     auto* shm = new QSharedMemory(key);
 #ifdef Q_OS_UNIX
     // Destroy shared memory if the last instance crashed on Unix
@@ -222,14 +224,13 @@ int main(int argc, char* argv[])
     qRegisterMetaType<QList<int>>();
 
     QCoreApplication::setApplicationVersion(APP_VERSION);
-    QCoreApplication::setApplicationName(QStringLiteral("flameshot"));
-    QCoreApplication::setOrganizationName(QStringLiteral("flameshot"));
+    QCoreApplication::setApplicationName(QStringLiteral("AuraPin"));
+    QCoreApplication::setOrganizationName(QStringLiteral("AuraPin"));
     QNetworkProxyFactory::setUseSystemConfiguration(true);
 
-    // no arguments, just launch Flameshot
+    // no arguments, just launch AuraPin
     if (argc == 1) {
         QApplication app(argc, argv);
-        configureTranslation(translator, qtTranslator);
 
 #ifdef USE_KDSINGLEAPPLICATION
 #ifdef Q_OS_UNIX
@@ -237,10 +238,16 @@ int main(int argc, char* argv[])
         auto signalDaemon = SignalDaemon();
 #endif
         auto kdsa =
-          KDSingleApplication(QStringLiteral("org.flameshot.Flameshot"));
+          KDSingleApplication(QStringLiteral("org.aurapin.AuraPin"));
 
         if (!kdsa.isPrimaryInstance() &&
             !ConfigHandler().allowMultipleGuiInstances()) {
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+            QByteArray msg;
+            QDataStream stream(&msg, QIODevice::WriteOnly);
+            stream << QStringLiteral("notifyAlreadyRunning");
+            kdsa.sendMessage(msg);
+#endif
             return 0; // Quit
         }
 #endif
@@ -268,7 +275,7 @@ int main(int argc, char* argv[])
               << QObject::tr("Unable to connect via DBus");
         }
         dbus.registerObject(QStringLiteral("/"), c);
-        dbus.registerService(QStringLiteral("org.flameshot.Flameshot"));
+        dbus.registerService(QStringLiteral("org.aurapin.AuraPin"));
 #endif
         return qApp->exec();
     }

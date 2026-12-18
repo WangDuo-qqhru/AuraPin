@@ -176,6 +176,11 @@ public:
     // GENERIC GETTERS AND SETTERS
     bool setShortcut(const QString& actionName, const QString& shortcut);
     QString shortcut(const QString& actionName);
+    QString findShortcutConflict(const QString& actionName,
+                                 const QString& shortcut);
+    QString defaultShortcut(const QString& actionName) const;
+    void resetAllShortcutsToDefault();
+    static QString shortcutScopeOf(const QString& actionName);
     void setValue(const QString& key, const QVariant& value);
     QVariant value(const QString& key) const;
     void remove(const QString& key);

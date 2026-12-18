@@ -2,178 +2,312 @@
 // SPDX-FileCopyrightText: 2017-2019 Alejandro Sirgo Rica & Contributors
 
 #include "magnifierwidget.h"
+#include "utils/confighandler.h"
+#include "utils/liquidglasstheme.h"
+#include "utils/shortcutmatcher.h"
 
-#include <QApplication>
-#include <QEvent>
-#include <QMouseEvent>
+#include <QCursor>
+#include <QFont>
+#include <QFontMetrics>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPen>
-#include <QPixmap>
+#include <algorithm>
 
 MagnifierWidget::MagnifierWidget(const QPixmap& p,
                                  const QColor& c,
                                  bool isSquare,
                                  QWidget* parent)
   : QWidget(parent)
-  , m_color(c)
-  , m_borderColor(c)
-  , m_screenshot(p)
   , m_square(isSquare)
+  , m_color(c)
+  , m_borderColor(0x2B, 0x7D, 0xE9)
 {
     setFixedSize(parent->width(), parent->height());
     setAttribute(Qt::WA_TransparentForMouseEvents);
-    m_color.setAlpha(130);
-    // add padding for circular magnifier
-    QImage padded(p.width() + 2 * m_magPixels,
-                  p.height() + 2 * m_magPixels,
-                  QImage::Format_ARGB32);
-    padded.fill(Qt::black);
-    QPainter painter(&padded);
-    painter.drawPixmap(m_magPixels, m_magPixels, p);
-    m_paddedScreenshot.convertFromImage(padded);
+
+    ConfigHandler cfg;
+    const QString copyColorKey =
+      ShortcutMatcher::displayLabel(cfg.shortcut(QStringLiteral("TYPE_COPY_COLOR")));
+    const QString coordKey = ShortcutMatcher::displayLabel(
+      cfg.shortcut(QStringLiteral("TYPE_TOGGLE_COORD_MODE")));
+    m_shortcutHints = {
+        QStringLiteral("Shift: 切换颜色格式"),
+        QStringLiteral("%1: 复制颜色值").arg(copyColorKey),
+        QStringLiteral("%1: 切换全局/相对坐标").arg(coordKey),
+    };
+
+    updateScreenshot(p);
 }
+
+void MagnifierWidget::updateScreenshot(const QPixmap& p)
+{
+    m_screenshot = p;
+    m_dpr = p.devicePixelRatio() > 0.0 ? p.devicePixelRatio() : 1.0;
+    m_screenshotImage = p.toImage().convertToFormat(QImage::Format_RGB32);
+}
+
+void MagnifierWidget::setSelectionOrigin(const QPoint& origin)
+{
+    m_selectionOrigin = origin;
+}
+
+void MagnifierWidget::setHasSelection(bool hasSelection)
+{
+    m_hasSelection = hasSelection;
+}
+
+void MagnifierWidget::cycleColorFormat()
+{
+    int next = (static_cast<int>(m_colorFormat) + 1) % 4;
+    m_colorFormat = static_cast<ColorFormat>(next);
+    update();
+}
+
+void MagnifierWidget::toggleCoordMode()
+{
+    m_relativeCoords = !m_relativeCoords;
+    update();
+}
+
+QPoint MagnifierWidget::currentImagePixelPos() const
+{
+    if (m_screenshotImage.isNull()) {
+        return { 0, 0 };
+    }
+    const QPoint local =
+      parentWidget() ? parentWidget()->mapFromGlobal(QCursor::pos()) : m_lastCursorLocal;
+    const int px = qBound(0, qRound(local.x() * m_dpr), m_screenshotImage.width() - 1);
+    const int py = qBound(0, qRound(local.y() * m_dpr), m_screenshotImage.height() - 1);
+    return { px, py };
+}
+
+QColor MagnifierWidget::currentPixelColor() const
+{
+    if (m_screenshotImage.isNull()) {
+        return Qt::black;
+    }
+    const QPoint pt = currentImagePixelPos();
+    return QColor(m_screenshotImage.pixel(pt));
+}
+
+QString MagnifierWidget::formatColor(const QColor& c) const
+{
+    switch (m_colorFormat) {
+        case ColorFormat::HEX:
+            return c.name(QColor::HexRgb).toLower();
+        case ColorFormat::RGB:
+            return QString("%1, %2, %3").arg(c.red()).arg(c.green()).arg(c.blue());
+        case ColorFormat::HSV: {
+            int h = std::max(0, c.hsvHue());
+            int s = qRound(c.hsvSaturation() * 100.0 / 255.0);
+            int v = qRound(c.value() * 100.0 / 255.0);
+            return QString("hsv(%1, %2%, %3%)").arg(h).arg(s).arg(v);
+        }
+        case ColorFormat::HSL: {
+            int h = std::max(0, c.hslHue());
+            int s = qRound(c.hslSaturation() * 100.0 / 255.0);
+            int l = qRound(c.lightness() * 100.0 / 255.0);
+            return QString("hsl(%1, %2%, %3%)").arg(h).arg(s).arg(l);
+        }
+    }
+    return c.name(QColor::HexRgb).toLower();
+}
+
+QString MagnifierWidget::currentColorString() const
+{
+    return formatColor(currentPixelColor());
+}
+
+QPoint MagnifierWidget::currentCoord() const
+{
+    const QPoint imgPt = currentImagePixelPos();
+    if (m_relativeCoords && m_hasSelection) {
+        return { imgPt.x() - qRound(m_selectionOrigin.x() * m_dpr),
+                 imgPt.y() - qRound(m_selectionOrigin.y() * m_dpr) };
+    }
+    return imgPt;
+}
+
+void MagnifierWidget::paintOverlay(QPainter& painter,
+                                   const QPoint& localCursorPos,
+                                   const QSize& canvasSize)
+{
+    if (m_screenshotImage.isNull()) {
+        return;
+    }
+    m_lastCursorLocal = localCursorPos;
+    drawModernCard(painter, localCursorPos, canvasSize);
+}
+
 void MagnifierWidget::paintEvent(QPaintEvent*)
 {
     QPainter p(this);
-    if (!p.isActive()) {
+    if (!p.isActive() || m_screenshotImage.isNull()) {
         return;
     }
-    if (m_square) {
-        drawMagnifier(p);
-    } else {
-        drawMagnifierCircle(p);
-    }
+    const QPoint local = mapFromGlobal(QCursor::pos());
+    m_lastCursorLocal = local;
+    drawModernCard(p, local, size());
 }
 
-void MagnifierWidget::drawMagnifierCircle(QPainter& painter)
+void MagnifierWidget::drawModernCard(QPainter& painter,
+                                     const QPoint& local,
+                                     const QSize& canvasSize)
 {
-    auto relativeCursor = QCursor::pos();
-    auto translated = QWidget::mapFromGlobal(relativeCursor);
-    auto x = translated.x() + m_magPixels;
-    auto y = translated.y() + m_magPixels;
+    m_lastCursorLocal = local;
+    const QPoint imgPt = currentImagePixelPos();
+    const QColor pixelColor = QColor(m_screenshotImage.pixel(imgPt));
 
-    int magX = static_cast<int>(x * m_devicePixelRatio - m_magPixels);
-    int magY = static_cast<int>(y * m_devicePixelRatio - m_magPixels);
-    QRectF magniRect(magX, magY, m_pixels, m_pixels);
-
-    qreal drawPosX = x + m_magOffset + m_pixels * magZoom / 2;
-    if (drawPosX > width() - m_pixels * magZoom / 2) {
-        drawPosX = x - m_magOffset - m_pixels * magZoom / 2;
+    int cardX = local.x() + kCursorOffset;
+    if (cardX + kCardWidth + 8 > canvasSize.width()) {
+        cardX = local.x() - kCursorOffset - kCardWidth;
     }
-    qreal drawPosY = y + m_magOffset + m_pixels * magZoom / 2;
-    if (drawPosY > height() - m_pixels * magZoom / 2) {
-        drawPosY = y - m_magOffset - m_pixels * magZoom / 2;
-    }
-    QPointF drawPos(drawPosX, drawPosY);
-    QRectF crossHairTop(drawPos.x() + magZoom * (-0.5),
-                        drawPos.y() - magZoom * (m_magPixels + 0.5),
-                        magZoom,
-                        magZoom * (m_magPixels));
-    QRectF crossHairRight(drawPos.x() + magZoom * (0.5),
-                          drawPos.y() + magZoom * (-0.5),
-                          magZoom * (m_magPixels),
-                          magZoom);
-    QRectF crossHairBottom(drawPos.x() + magZoom * (-0.5),
-                           drawPos.y() + magZoom * (0.5),
-                           magZoom,
-                           magZoom * (m_magPixels));
-    QRectF crossHairLeft(drawPos.x() - magZoom * (m_magPixels + 0.5),
-                         drawPos.y() + magZoom * (-0.5),
-                         magZoom * (m_magPixels),
-                         magZoom);
-    const auto frag =
-      QPainter::PixmapFragment::create(drawPos, magniRect, magZoom, magZoom);
+    cardX =
+      qBound(4, cardX, std::max(4, canvasSize.width() - kCardWidth - 4));
 
+    int cardY = local.y() + kCursorOffset;
+    if (cardY + kCardHeight + 8 > canvasSize.height()) {
+        cardY = local.y() - kCursorOffset - kCardHeight;
+    }
+    cardY =
+      qBound(4, cardY, std::max(4, canvasSize.height() - kCardHeight - 4));
+
+    const QRect cardRect(cardX, cardY, kCardWidth, kCardHeight);
+    const QRect gridRect(cardX, cardY, kCardWidth, kGridHeight);
+    const QRect infoRect(cardX, cardY + kGridHeight, kCardWidth, kInfoHeight);
+
+    painter.save();
     painter.setRenderHint(QPainter::Antialiasing, true);
-    QPainterPath path = QPainterPath();
-    path.addEllipse(drawPos, m_pixels * magZoom / 2, m_pixels * magZoom / 2);
-    painter.setClipPath(path);
 
-    painter.drawPixmapFragments(
-      &frag, 1, m_paddedScreenshot, QPainter::OpaqueHint);
-    painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
-    for (const auto& rect :
-         { crossHairTop, crossHairRight, crossHairBottom, crossHairLeft }) {
-        painter.fillRect(rect, m_color);
-    }
-    QPen pen(m_borderColor);
-    pen.setWidth(4);
-    painter.setPen(pen);
-    painter.drawEllipse(
-      drawPos, m_pixels * magZoom / 2, m_pixels * magZoom / 2);
-}
-// https://invent.kde.org/graphics/spectacle/-/blob/master/src/QuickEditor/QuickEditor.cpp#L841
-void MagnifierWidget::drawMagnifier(QPainter& painter)
-{
-    auto relativeCursor = QCursor::pos();
-    auto translated = QWidget::mapFromGlobal(relativeCursor);
-    auto x = translated.x();
-    auto y = translated.y();
+    // Subtle card shadow
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(QColor(0, 0, 0, 70));
+    painter.drawRoundedRect(cardRect.adjusted(-1, 1, 2, 3), 7, 7);
 
-    int magX = static_cast<int>(x * m_devicePixelRatio - m_magPixels);
-    int offsetX = 0;
-    if (magX < 0) {
-        offsetX = magX;
-        magX = 0;
-    } else {
-        const int maxX = m_screenshot.width() - m_pixels;
-        if (magX > maxX) {
-            offsetX = magX - maxX;
-            magX = maxX;
+    QPainterPath clipPath;
+    clipPath.addRoundedRect(QRectF(cardRect), 6, 6);
+    painter.setClipPath(clipPath);
+
+    // 1. Pixel-accurate zoomed grid (nearest neighbor)
+    const int halfCols = kCols / 2;
+    const int halfRows = kRows / 2;
+    for (int r = 0; r < kRows; ++r) {
+        int sy = imgPt.y() + (r - halfRows);
+        for (int c = 0; c < kCols; ++c) {
+            int sx = imgPt.x() + (c - halfCols);
+            QColor cellColor(24, 26, 30);
+            if (sx >= 0 && sx < m_screenshotImage.width() && sy >= 0 &&
+                sy < m_screenshotImage.height()) {
+                cellColor = QColor(m_screenshotImage.pixel(sx, sy));
+            }
+            painter.fillRect(cardX + c * kCellSize,
+                             cardY + r * kCellSize,
+                             kCellSize,
+                             kCellSize,
+                             cellColor);
         }
     }
-    int magY = static_cast<int>(y * m_devicePixelRatio - m_magPixels);
-    int offsetY = 0;
-    if (magY < 0) {
-        offsetY = magY;
-        magY = 0;
-    } else {
-        const int maxY = m_screenshot.height() - m_pixels;
-        if (magY > maxY) {
-            offsetY = magY - maxY;
-            magY = maxY;
-        }
-    }
-    QRectF magniRect(magX, magY, m_pixels, m_pixels);
 
-    qreal drawPosX = x + m_magOffset + m_pixels * magZoom / 2;
-    if (drawPosX > width() - m_pixels * magZoom / 2) {
-        drawPosX = x - m_magOffset - m_pixels * magZoom / 2;
+    // Subtle pixel grid lines
+    painter.setRenderHint(QPainter::Antialiasing, false);
+    painter.setPen(QColor(180, 185, 195, 65));
+    for (int c = 1; c < kCols; ++c) {
+        int gx = cardX + c * kCellSize;
+        painter.drawLine(gx, cardY, gx, cardY + kGridHeight);
     }
-    qreal drawPosY = y + m_magOffset + m_pixels * magZoom / 2;
-    if (drawPosY > height() - m_pixels * magZoom / 2) {
-        drawPosY = y - m_magOffset - m_pixels * magZoom / 2;
+    for (int r = 1; r < kRows; ++r) {
+        int gy = cardY + r * kCellSize;
+        painter.drawLine(cardX, gy, cardX + kCardWidth, gy);
     }
-    QPointF drawPos(drawPosX, drawPosY);
-    QRectF crossHairTop(drawPos.x() + magZoom * (offsetX - 0.5),
-                        drawPos.y() - magZoom * (m_magPixels + 0.5),
-                        magZoom,
-                        magZoom * (m_magPixels + offsetY));
-    QRectF crossHairRight(drawPos.x() + magZoom * (0.5 + offsetX),
-                          drawPos.y() + magZoom * (offsetY - 0.5),
-                          magZoom * (m_magPixels - offsetX),
-                          magZoom);
-    QRectF crossHairBottom(drawPos.x() + magZoom * (offsetX - 0.5),
-                           drawPos.y() + magZoom * (0.5 + offsetY),
-                           magZoom,
-                           magZoom * (m_magPixels - offsetY));
-    QRectF crossHairLeft(drawPos.x() - magZoom * (m_magPixels + 0.5),
-                         drawPos.y() + magZoom * (offsetY - 0.5),
-                         magZoom * (m_magPixels + offsetX),
-                         magZoom);
-    QRectF crossHairBorder(drawPos.x() - magZoom * (m_magPixels + 0.5) - 1,
-                           drawPos.y() - magZoom * (m_magPixels + 0.5) - 1,
-                           m_pixels * magZoom + 2,
-                           m_pixels * magZoom + 2);
-    const auto frag =
-      QPainter::PixmapFragment::create(drawPos, magniRect, magZoom, magZoom);
 
-    painter.fillRect(crossHairBorder, m_borderColor);
-    painter.drawPixmapFragments(&frag, 1, m_screenshot, QPainter::OpaqueHint);
-    painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
-    for (const auto& rect :
-         { crossHairTop, crossHairRight, crossHairBottom, crossHairLeft }) {
-        painter.fillRect(rect, m_color);
+    // Cyber neon crosshair bands
+    const auto magPal = LiquidGlass::currentPalette();
+    QColor bandColor = magPal.accent;
+    bandColor.setAlpha(85);
+    const int cx0 = cardX + halfCols * kCellSize;
+    const int cy0 = cardY + halfRows * kCellSize;
+    painter.fillRect(cx0, cardY, kCellSize, halfRows * kCellSize, bandColor);
+    painter.fillRect(cx0,
+                     cy0 + kCellSize,
+                     kCellSize,
+                     (kRows - halfRows - 1) * kCellSize,
+                     bandColor);
+    painter.fillRect(cardX, cy0, halfCols * kCellSize, kCellSize, bandColor);
+    painter.fillRect(cx0 + kCellSize,
+                     cy0,
+                     (kCols - halfCols - 1) * kCellSize,
+                     kCellSize,
+                     bandColor);
+
+    // Center pixel crisp highlight box
+    painter.setPen(QPen(magPal.accent, 1));
+    painter.drawRect(cx0, cy0, kCellSize - 1, kCellSize - 1);
+    painter.setPen(QPen(Qt::white, 1));
+    painter.drawRect(cx0 + 1, cy0 + 1, kCellSize - 3, kCellSize - 3);
+
+    // 2. Dark obsidian cyber-glass info panel
+    QLinearGradient infoGrad(infoRect.topLeft(), infoRect.bottomLeft());
+    infoGrad.setColorAt(0.0, QColor(11, 17, 32, 232));
+    infoGrad.setColorAt(1.0, QColor(6, 10, 20, 245));
+    painter.fillRect(infoRect, infoGrad);
+    painter.setPen(QColor(magPal.accent.red(), magPal.accent.green(), magPal.accent.blue(), 110));
+    painter.drawLine(infoRect.topLeft(), infoRect.topRight());
+
+    QFont infoFont = painter.font();
+    infoFont.setFamily(QStringLiteral("Microsoft YaHei UI"));
+    infoFont.setPointSizeF(9.0);
+    painter.setFont(infoFont);
+
+    const QPoint dispCoord = currentCoord();
+    const QString coordText =
+      (m_relativeCoords && m_hasSelection)
+        ? QString("(%1 , %2) [相对]").arg(dispCoord.x()).arg(dispCoord.y())
+        : QString("(%1 , %2)").arg(dispCoord.x()).arg(dispCoord.y());
+    painter.setPen(QColor(235, 240, 248));
+    painter.drawText(QRect(cardX + 6, infoRect.top() + 6, kCardWidth - 12, 18),
+                     Qt::AlignCenter,
+                     coordText);
+
+    // Color swatch + value centered
+    const QString colorText = formatColor(pixelColor);
+    QFontMetrics fm(infoFont);
+    const int textW = fm.horizontalAdvance(colorText);
+    const int swatchSize = 11;
+    const int totalW = swatchSize + 6 + textW;
+    const int rowX = cardX + std::max(6, (kCardWidth - totalW) / 2);
+    const int rowY = infoRect.top() + 26;
+
+    painter.setPen(QPen(Qt::white, 1));
+    painter.setBrush(pixelColor);
+    painter.drawRect(rowX, rowY + 3, swatchSize, swatchSize);
+    painter.setPen(QColor(245, 247, 250));
+    painter.drawText(QRect(rowX + swatchSize + 6, rowY, textW + 4, 18),
+                     Qt::AlignLeft | Qt::AlignVCenter,
+                     colorText);
+
+    // Shortcut hints
+    QFont hintFont = infoFont;
+    hintFont.setPointSizeF(7.8);
+    painter.setFont(hintFont);
+    painter.setPen(QColor(185, 192, 204));
+    int hy = infoRect.top() + 48;
+    for (const QString& h : m_shortcutHints) {
+        painter.drawText(QRect(cardX + 6, hy, kCardWidth - 12, 16),
+                         Qt::AlignCenter,
+                         h);
+        hy += 16;
     }
+
+    // Outer specular glass rim
+    painter.setClipping(false);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    QLinearGradient rimGrad(cardRect.topLeft(), cardRect.bottomLeft());
+    rimGrad.setColorAt(0.0, QColor(255, 255, 255, 210));
+    rimGrad.setColorAt(0.5, QColor(255, 255, 255, 95));
+    rimGrad.setColorAt(1.0, QColor(255, 255, 255, 45));
+    painter.setPen(QPen(QBrush(rimGrad), 1));
+    painter.setBrush(Qt::NoBrush);
+    painter.drawRoundedRect(QRectF(cardRect).adjusted(0.5, 0.5, -0.5, -0.5), 7, 7);
+    painter.restore();
 }

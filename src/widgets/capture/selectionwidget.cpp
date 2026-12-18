@@ -3,6 +3,7 @@
 
 #include "selectionwidget.h"
 #include "utils/globalvalues.h"
+#include "utils/liquidglasstheme.h"
 #include "widgets/capture/capturetoolbutton.h"
 
 #include <QApplication>
@@ -33,8 +34,8 @@ SelectionWidget::SelectionWidget(QColor c, QWidget* parent)
         emit geometrySettled();
     });
 
-    int sideVal = GlobalValues::buttonBaseSize() * 0.6;
-    int handleSide = sideVal / 2;
+    int sideVal = 18;
+    int handleSide = 9;
     const QRect areaRect(0, 0, sideVal, sideVal);
 
     const QRect handleRect(0, 0, handleSide, handleSide);
@@ -119,6 +120,15 @@ void SelectionWidget::setIgnoreMouse(bool ignore)
 void SelectionWidget::setIdleCentralCursor(const QCursor& cursor)
 {
     m_idleCentralCursor = cursor;
+}
+
+void SelectionWidget::beginSelectionDragAt(const QPoint& startPos)
+{
+    m_ignoreMouse = false;
+    m_dragStartPos = startPos;
+    m_activeSide = TOPLEFT_SIDE;
+    show();
+    setGeometry({ startPos, startPos });
 }
 
 void SelectionWidget::setGeometryAnimated(const QRect& r)
@@ -387,12 +397,33 @@ void SelectionWidget::paintEvent(QPaintEvent*)
     if (!p.isActive()) {
         return;
     }
-    p.setPen(m_color);
-    p.drawRect(rect() + QMargins(0, 0, -1, -1));
-    p.setRenderHint(QPainter::Antialiasing);
-    p.setBrush(m_color);
-    for (auto rectangle : handlerAreas()) {
-        p.drawEllipse(rectangle);
+    const auto pal = LiquidGlass::currentPalette();
+    const QRectF box = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+
+    // Subtle neon outer halo + razor-sharp core border
+    p.setBrush(Qt::NoBrush);
+    QColor halo = pal.accent;
+    halo.setAlpha(72);
+    p.setPen(QPen(halo, 3.0, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+    p.drawRect(box);
+
+    p.setPen(QPen(pal.accent, 1.5, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+    p.drawRect(box);
+
+    // Tactical optical corner brackets (10px arms)
+    const qreal arm = std::min(10.0, std::min(box.width(), box.height()) * 0.25);
+    p.setPen(QPen(pal.accentHover, 2.2, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+    const qreal l = box.left(), t = box.top(), r = box.right(), b = box.bottom();
+    p.drawPolyline(QPolygonF({ QPointF(l, t + arm), QPointF(l, t), QPointF(l + arm, t) }));
+    p.drawPolyline(QPolygonF({ QPointF(r - arm, t), QPointF(r, t), QPointF(r, t + arm) }));
+    p.drawPolyline(QPolygonF({ QPointF(l, b - arm), QPointF(l, b), QPointF(l + arm, b) }));
+    p.drawPolyline(QPolygonF({ QPointF(r - arm, b), QPointF(r, b), QPointF(r, b - arm) }));
+
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setPen(QPen(pal.accent, 1.6));
+    p.setBrush(pal.dark ? QColor(10, 16, 30, 235) : Qt::white);
+    for (const auto& rectangle : handlerAreas()) {
+        p.drawEllipse(QRectF(rectangle));
     }
 }
 

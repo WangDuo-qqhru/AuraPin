@@ -1,18 +1,30 @@
 #include "flameshotdaemon.h"
+#include "beautify/beautifydialog.h"
 #include "core/flameshot.h"
+#include "longcapture/longcapturewidget.h"
+#include "ocr/ocrformatter.h"
+#include "ocr/ocrresultdialog.h"
+#include "ocr/rapidocrengine.h"
+#include "recording/recordinghudwidget.h"
+#include "tools/pin/clipboardpinmanager.h"
 #include "tools/pin/pinwidget.h"
 #include "utils/abstractlogger.h"
 #include "utils/confighandler.h"
 #include "utils/globalvalues.h"
 #include "utils/screenshotsaver.h"
 #include "widgets/capture/capturewidget.h"
+#include "widgets/glasstoast.h"
 #include "widgets/trayicon.h"
 
 #include <QApplication>
 #include <QClipboard>
+#include <QDir>
+#include <QFileInfo>
 #include <QIODevice>
 #include <QPixmap>
 #include <QRect>
+#include <QSettings>
+#include <QSharedPointer>
 
 #if !(defined(Q_OS_MACOS) || defined(Q_OS_WIN))
 #include <QDBusConnection>
@@ -56,6 +68,12 @@ void readPin(QDataStream& stream, QPixmap& pixmap, QRect& geometry)
     if (stream.status() == QDataStream::Ok && devicePixelRatio > 0) {
         pixmap.setDevicePixelRatio(devicePixelRatio);
     }
+}
+
+QString ocrConfigFilePath()
+{
+    const QFileInfo cfgInfo(ConfigHandler().configFilePath());
+    return cfgInfo.dir().filePath(QStringLiteral("ocr-config.ini"));
 }
 }
 
@@ -144,7 +162,7 @@ void FlameshotDaemon::createPin(const QPixmap& capture, QRect geometry)
     // A QPixmap loses its device pixel ratio when streamed, so send it along.
 #if defined(USE_KDSINGLEAPPLICATION) &&                                        \
   (defined(Q_OS_MACOS) || defined(Q_OS_WIN))
-    auto kdsa = KDSingleApplication(QStringLiteral("org.flameshot.Flameshot"));
+    auto kdsa = KDSingleApplication(QStringLiteral("org.aurapin.AuraPin"));
     stream << QStringLiteral("attachPin") << capture << geometry
            << capture.devicePixelRatio();
     kdsa.sendMessage(data);
@@ -154,6 +172,116 @@ void FlameshotDaemon::createPin(const QPixmap& capture, QRect geometry)
     m << data;
     call(m);
 #endif
+}
+
+void FlameshotDaemon::pinFromClipboard()
+{
+    if (instance()) {
+        instance()->attachPinFromClipboard();
+        return;
+    }
+#if defined(USE_KDSINGLEAPPLICATION) &&                                        \
+  (defined(Q_OS_MACOS) || defined(Q_OS_WIN))
+    auto kdsa = KDSingleApplication(QStringLiteral("org.aurapin.AuraPin"));
+    QByteArray data;
+    QDataStream stream(&data, QIODevice::WriteOnly);
+    stream << QStringLiteral("pinFromClipboard");
+    kdsa.sendMessage(data);
+#endif
+}
+
+void FlameshotDaemon::runOcr(const QPixmap& capture)
+{
+    if (capture.isNull()) {
+        return;
+    }
+    if (instance()) {
+        instance()->startOcr(capture);
+        return;
+    }
+#if defined(USE_KDSINGLEAPPLICATION) &&                                        \
+  (defined(Q_OS_MACOS) || defined(Q_OS_WIN))
+    auto kdsa = KDSingleApplication(QStringLiteral("org.aurapin.AuraPin"));
+    QByteArray data;
+    QDataStream stream(&data, QIODevice::WriteOnly);
+    stream << QStringLiteral("runOcr") << capture << capture.devicePixelRatio();
+    kdsa.sendMessage(data);
+#endif
+}
+
+void FlameshotDaemon::startLongCapture(const QRect& logicalRect,
+                                       const QRect& physicalRect)
+{
+    if (!logicalRect.isValid() || !physicalRect.isValid()) {
+        return;
+    }
+    if (instance()) {
+        instance()->openLongCapture(logicalRect, physicalRect);
+        return;
+    }
+#if defined(USE_KDSINGLEAPPLICATION) &&                                        \
+  (defined(Q_OS_MACOS) || defined(Q_OS_WIN))
+    auto kdsa = KDSingleApplication(QStringLiteral("org.aurapin.AuraPin"));
+    QByteArray data;
+    QDataStream stream(&data, QIODevice::WriteOnly);
+    stream << QStringLiteral("startLongCapture") << logicalRect << physicalRect;
+    kdsa.sendMessage(data);
+#endif
+}
+
+void FlameshotDaemon::startRecording(const QRect& logicalRect,
+                                     const QRect& physicalRect)
+{
+    if (!logicalRect.isValid() || !physicalRect.isValid()) {
+        return;
+    }
+    if (instance()) {
+        instance()->openRecording(logicalRect, physicalRect);
+        return;
+    }
+#if defined(USE_KDSINGLEAPPLICATION) &&                                        \
+  (defined(Q_OS_MACOS) || defined(Q_OS_WIN))
+    auto kdsa = KDSingleApplication(QStringLiteral("org.aurapin.AuraPin"));
+    QByteArray data;
+    QDataStream stream(&data, QIODevice::WriteOnly);
+    stream << QStringLiteral("startRecording") << logicalRect << physicalRect;
+    kdsa.sendMessage(data);
+#endif
+}
+
+void FlameshotDaemon::openBeautify(const QPixmap& capture)
+{
+    if (capture.isNull()) {
+        return;
+    }
+    if (instance()) {
+        instance()->showBeautifyDialog(capture);
+        return;
+    }
+#if defined(USE_KDSINGLEAPPLICATION) &&                                        \
+  (defined(Q_OS_MACOS) || defined(Q_OS_WIN))
+    auto kdsa = KDSingleApplication(QStringLiteral("org.aurapin.AuraPin"));
+    QByteArray data;
+    QDataStream stream(&data, QIODevice::WriteOnly);
+    stream << QStringLiteral("openBeautify") << capture
+           << capture.devicePixelRatio();
+    kdsa.sendMessage(data);
+#endif
+}
+
+bool FlameshotDaemon::isOcrDirectCopy()
+{
+    QSettings s(ocrConfigFilePath(), QSettings::IniFormat);
+    s.beginGroup(QStringLiteral("OCR"));
+    return s.value(QStringLiteral("directCopy"), false).toBool();
+}
+
+void FlameshotDaemon::setOcrDirectCopy(bool enabled)
+{
+    QSettings s(ocrConfigFilePath(), QSettings::IniFormat);
+    s.beginGroup(QStringLiteral("OCR"));
+    s.setValue(QStringLiteral("directCopy"), enabled);
+    s.endGroup();
 }
 
 void FlameshotDaemon::copyToClipboard(const QPixmap& capture)
@@ -168,7 +296,7 @@ void FlameshotDaemon::copyToClipboard(const QPixmap& capture)
 
 #if defined(USE_KDSINGLEAPPLICATION) &&                                        \
   (defined(Q_OS_MACOS) || defined(Q_OS_WIN))
-    auto kdsa = KDSingleApplication(QStringLiteral("org.flameshot.Flameshot"));
+    auto kdsa = KDSingleApplication(QStringLiteral("org.aurapin.AuraPin"));
     stream << QStringLiteral("attachScreenshotToClipboard") << capture;
     kdsa.sendMessage(data);
 #else
@@ -191,7 +319,7 @@ void FlameshotDaemon::copyToClipboard(const QString& text,
 
 #if defined(USE_KDSINGLEAPPLICATION) &&                                        \
   (defined(Q_OS_MACOS) || defined(Q_OS_WIN))
-    auto kdsa = KDSingleApplication(QStringLiteral("org.flameshot.Flameshot"));
+    auto kdsa = KDSingleApplication(QStringLiteral("org.aurapin.AuraPin"));
     QByteArray data;
     QDataStream stream(&data, QIODevice::WriteOnly);
     stream << QStringLiteral("attachTextToClipboard") << text << notification;
@@ -312,24 +440,211 @@ void FlameshotDaemon::quitIfIdle()
     if (m_persist) {
         return;
     }
-    if (!m_hostingClipboard && m_widgets.isEmpty()) {
+    if (!m_hostingClipboard && m_widgets.isEmpty() && m_pendingSilentOcr <= 0) {
         qApp->exit(E_OK);
     }
 }
 
+RapidOcrEngine* FlameshotDaemon::ensureOcrEngine()
+{
+    if (!m_ocrEngine) {
+        m_ocrEngine = new RapidOcrEngine(this);
+    }
+    return m_ocrEngine;
+}
+
+void FlameshotDaemon::startOcr(const QPixmap& capture)
+{
+    if (capture.isNull()) {
+        return;
+    }
+
+    RapidOcrEngine* engine = ensureOcrEngine();
+    const QString cfgPath = ocrConfigFilePath();
+    QSettings settings(cfgPath, QSettings::IniFormat);
+    settings.beginGroup(QStringLiteral("OCR"));
+    const QString profile =
+      settings.value(QStringLiteral("language"), QStringLiteral("简体中文(V4)"))
+        .toString();
+    const auto layoutMode = static_cast<OcrLayoutMode>(
+      settings.value(QStringLiteral("layoutMode"), 0).toInt());
+    const bool directCopy =
+      settings.value(QStringLiteral("directCopy"), false).toBool();
+    settings.endGroup();
+
+    auto showDialog = [this, engine, capture, cfgPath](const QString& prof,
+                                                       OcrLayoutMode mode,
+                                                       bool direct,
+                                                       bool autoStart,
+                                                       const OcrResult* preset) {
+        auto* dlg = new OcrResultDialog(
+          engine, capture, prof, mode, direct, autoStart);
+        if (preset) {
+            dlg->setInitialResult(*preset);
+        }
+        connect(dlg, &OcrResultDialog::layoutModeChanged, this, [cfgPath](OcrLayoutMode m) {
+            QSettings s(cfgPath, QSettings::IniFormat);
+            s.beginGroup(QStringLiteral("OCR"));
+            s.setValue(QStringLiteral("layoutMode"), static_cast<int>(m));
+            s.endGroup();
+        });
+        connect(dlg, &OcrResultDialog::directCopyChanged, this, [cfgPath](bool on) {
+            QSettings s(cfgPath, QSettings::IniFormat);
+            s.beginGroup(QStringLiteral("OCR"));
+            s.setValue(QStringLiteral("directCopy"), on);
+            s.endGroup();
+        });
+        connect(dlg, &OcrResultDialog::languageChanged, this, [cfgPath](const QString& lang) {
+            QSettings s(cfgPath, QSettings::IniFormat);
+            s.beginGroup(QStringLiteral("OCR"));
+            s.setValue(QStringLiteral("language"), lang);
+            s.endGroup();
+        });
+        attachWidget(dlg);
+    };
+
+    if (!directCopy) {
+        showDialog(profile, layoutMode, false, true, nullptr);
+        return;
+    }
+
+    ++m_pendingSilentOcr;
+    const quint64 reqId = engine->recognize(capture.toImage(), profile);
+    auto conn = QSharedPointer<QMetaObject::Connection>::create();
+    *conn = connect(
+      engine,
+      &RapidOcrEngine::finished,
+      this,
+      [this, reqId, conn, cfgPath, profile, layoutMode, showDialog](
+        quint64 id, const OcrResult& res) {
+          if (id != reqId) {
+              return;
+          }
+          disconnect(*conn);
+          m_pendingSilentOcr = std::max(0, m_pendingSilentOcr - 1);
+
+          if (!res.ok) {
+              sendTrayNotification(
+                QStringLiteral("静默识别失败：%1").arg(res.errorMessage),
+                QStringLiteral("文字识别"));
+              showDialog(profile, layoutMode, true, false, &res);
+              quitIfIdle();
+              return;
+          }
+          if (res.lines.isEmpty()) {
+              sendTrayNotification(QStringLiteral("图像中未检测到可识别文本"),
+                                   QStringLiteral("文字识别"));
+              quitIfIdle();
+              return;
+          }
+
+          QSettings s(cfgPath, QSettings::IniFormat);
+          s.beginGroup(QStringLiteral("OCR"));
+          const auto curLayout = static_cast<OcrLayoutMode>(
+            s.value(QStringLiteral("layoutMode"),
+                    static_cast<int>(layoutMode))
+              .toInt());
+          s.endGroup();
+
+          const QString formatted = OcrFormatter::formatText(res.lines, curLayout);
+          attachTextToClipboard(formatted, QString());
+          sendTrayNotification(
+            QStringLiteral("已提取并复制 %1 字到剪贴板").arg(formatted.size()),
+            QStringLiteral("文字识别"));
+          quitIfIdle();
+      });
+}
+
 // SERVICE METHODS
 
-void FlameshotDaemon::attachPin(const QPixmap& pixmap, QRect geometry)
+void FlameshotDaemon::attachWidget(QWidget* widget)
 {
-    auto* pinWidget = new PinWidget(pixmap, geometry);
-    m_widgets.append(pinWidget);
-    connect(pinWidget, &QObject::destroyed, this, [=, this]() {
-        m_widgets.removeOne(pinWidget);
+    if (!widget) {
+        return;
+    }
+    m_widgets.append(widget);
+    connect(widget, &QObject::destroyed, this, [=, this]() {
+        m_widgets.removeOne(widget);
         quitIfIdle();
     });
 
-    pinWidget->show();
-    pinWidget->activateWindow();
+    widget->show();
+    widget->activateWindow();
+}
+
+void FlameshotDaemon::openLongCapture(const QRect& logicalRect,
+                                      const QRect& physicalRect)
+{
+    if (m_activeLongCapture) {
+        m_activeLongCapture->close();
+        m_activeLongCapture = nullptr;
+    }
+    auto* w = new LongCaptureWidget(logicalRect, physicalRect);
+    m_activeLongCapture = w;
+    attachWidget(w);
+}
+
+void FlameshotDaemon::openRecording(const QRect& logicalRect,
+                                    const QRect& physicalRect)
+{
+    if (m_activeRecorder) {
+        m_activeRecorder->close();
+        m_activeRecorder = nullptr;
+    }
+    auto* w = new RecordingHudWidget(logicalRect, physicalRect);
+    m_activeRecorder = w;
+    attachWidget(w);
+}
+
+void FlameshotDaemon::showBeautifyDialog(const QPixmap& capture)
+{
+    if (capture.isNull()) {
+        return;
+    }
+    attachWidget(new BeautifyDialog(capture));
+}
+
+void FlameshotDaemon::attachPin(const QPixmap& pixmap, QRect geometry)
+{
+    auto* pin = new PinWidget(pixmap, geometry);
+    pin->setProperty("aurapinIsPin", true);
+    attachWidget(pin);
+}
+
+void FlameshotDaemon::attachPinFromClipboard()
+{
+    QWidget* w = ClipboardPinManager::createPinFromClipboard(
+      [](const QPixmap& pixmap, const QRect& geometry) -> QWidget* {
+          return new PinWidget(pixmap, geometry);
+      });
+    if (w) {
+        w->setProperty("aurapinIsPin", true);
+        attachWidget(w);
+    } else {
+        sendTrayNotification(
+          QStringLiteral("剪贴板中没有可贴出的图像、文件、颜色或文本"),
+          QStringLiteral("AuraPin"));
+    }
+}
+
+void FlameshotDaemon::disableAllPinClickThrough()
+{
+    for (QWidget* w : m_widgets) {
+        if (w && w->property("aurapinIsPin").toBool() &&
+            ClipboardPinManager::isWindowClickThrough(w)) {
+            ClipboardPinManager::setWindowClickThrough(w, false);
+        }
+    }
+}
+
+void FlameshotDaemon::closeAllPins()
+{
+    const QList<QWidget*> snapshot = m_widgets;
+    for (QWidget* w : snapshot) {
+        if (w && w->property("aurapinIsPin").toBool()) {
+            w->close();
+        }
+    }
 }
 
 void FlameshotDaemon::attachScreenshotToClipboard(const QPixmap& pixmap)
@@ -342,6 +657,7 @@ void FlameshotDaemon::attachScreenshotToClipboard(const QPixmap& pixmap)
     m_clipboardSignalBlocked = true;
     saveToClipboard(pixmap);
     clipboard->blockSignals(false);
+    GlassToast::showMessage(QStringLiteral("已复制截图到剪贴板"));
 }
 
 // D-BUS / KDSingleApplication METHODS
@@ -383,6 +699,9 @@ void FlameshotDaemon::attachTextToClipboard(const QString& text,
     m_clipboardSignalBlocked = true;
     clipboard->setText(text);
     clipboard->blockSignals(false);
+    if (!notification.isEmpty()) {
+        GlassToast::showMessage(notification);
+    }
 }
 
 void FlameshotDaemon::initTrayIcon()
@@ -391,10 +710,23 @@ void FlameshotDaemon::initTrayIcon()
         enableTrayIcon(true);
     }
 #if defined(Q_OS_WIN)
-    GlobalShortcutFilter* nativeFilter = new GlobalShortcutFilter(this);
-    qApp->installNativeEventFilter(nativeFilter);
+    if (!m_globalShortcutFilter) {
+        m_globalShortcutFilter = new GlobalShortcutFilter(this);
+        qApp->installNativeEventFilter(m_globalShortcutFilter);
+    }
 #endif
 }
+
+#if defined(Q_OS_WIN)
+GlobalShortcutFilter::HotkeyRegisterResult FlameshotDaemon::reloadGlobalHotkeys()
+{
+    if (!m_globalShortcutFilter) {
+        m_globalShortcutFilter = new GlobalShortcutFilter(this);
+        qApp->installNativeEventFilter(m_globalShortcutFilter);
+    }
+    return m_globalShortcutFilter->reloadHotkeys();
+}
+#endif
 
 void FlameshotDaemon::enableTrayIcon(bool enable)
 {
@@ -454,7 +786,7 @@ void FlameshotDaemon::handleReplyCheckUpdates(QNetworkReply* reply)
 QDBusMessage FlameshotDaemon::createMethodCall(const QString& method)
 {
     QDBusMessage m =
-      QDBusMessage::createMethodCall(QStringLiteral("org.flameshot.Flameshot"),
+      QDBusMessage::createMethodCall(QStringLiteral("org.aurapin.AuraPin"),
                                      QStringLiteral("/"),
                                      QLatin1String(""),
                                      method);
@@ -526,6 +858,50 @@ void FlameshotDaemon::messageReceivedFromSecondaryInstance(
         } else {
             qWarning() << "Received \"attachTextToClipboard\" from second "
                           "instance, but text is empty!";
+        }
+    } else if (methodCall == QStringLiteral("pinFromClipboard")) {
+        FlameshotDaemon::instance()->attachPinFromClipboard();
+    } else if (methodCall == QStringLiteral("notifyAlreadyRunning")) {
+        FlameshotDaemon::instance()->sendTrayNotification(
+          QStringLiteral("AuraPin 已在后台托盘运行，按全局快捷键或点击托盘图标即可截图"),
+          QStringLiteral("AuraPin 极光贴图"));
+    } else if (methodCall == QStringLiteral("runOcr")) {
+        QPixmap capture;
+        qreal dpr = 0.0;
+        stream >> capture >> dpr;
+        if (stream.status() == QDataStream::Ok && dpr > 0.0) {
+            capture.setDevicePixelRatio(dpr);
+        }
+        if (!capture.isNull()) {
+            FlameshotDaemon::instance()->startOcr(capture);
+        }
+    } else if (methodCall == QStringLiteral("startLongCapture")) {
+        QRect logicalRect;
+        QRect physicalRect;
+        stream >> logicalRect >> physicalRect;
+        if (stream.status() == QDataStream::Ok && logicalRect.isValid() &&
+            physicalRect.isValid()) {
+            FlameshotDaemon::instance()->openLongCapture(logicalRect,
+                                                         physicalRect);
+        }
+    } else if (methodCall == QStringLiteral("startRecording")) {
+        QRect logicalRect;
+        QRect physicalRect;
+        stream >> logicalRect >> physicalRect;
+        if (stream.status() == QDataStream::Ok && logicalRect.isValid() &&
+            physicalRect.isValid()) {
+            FlameshotDaemon::instance()->openRecording(logicalRect,
+                                                       physicalRect);
+        }
+    } else if (methodCall == QStringLiteral("openBeautify")) {
+        QPixmap capture;
+        qreal dpr = 0.0;
+        stream >> capture >> dpr;
+        if (stream.status() == QDataStream::Ok && dpr > 0.0) {
+            capture.setDevicePixelRatio(dpr);
+        }
+        if (!capture.isNull()) {
+            FlameshotDaemon::instance()->showBeautifyDialog(capture);
         }
     } else {
         qWarning() << "Received unknown message from second instance:"

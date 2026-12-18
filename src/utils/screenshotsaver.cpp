@@ -8,6 +8,7 @@
 #include "utils/desktopinfo.h"
 #include "utils/filenamehandler.h"
 #include "utils/globalvalues.h"
+#include "widgets/glasstoast.h"
 
 #include <QByteArray>
 #include <QDebug>
@@ -123,6 +124,8 @@ bool saveToFilesystem(const QPixmap& capture,
             saveMessage += QObject::tr("Capture saved as ") + completePath;
             AbstractLogger::info().attachNotificationPath(notificationPath)
               << saveMessage;
+            GlassToast::showMessage(
+              QStringLiteral("已保存：%1").arg(QFileInfo(completePath).fileName()));
         } else {
             saveMessage +=
               QObject::tr("Error trying to save as ") + completePath;

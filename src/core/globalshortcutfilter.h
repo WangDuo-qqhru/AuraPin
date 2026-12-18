@@ -5,6 +5,7 @@
 
 #include <QAbstractNativeEventFilter>
 #include <QObject>
+#include <QString>
 
 class GlobalShortcutFilter
   : public QObject
@@ -12,15 +13,42 @@ class GlobalShortcutFilter
 {
     Q_OBJECT
 public:
+    struct ParsedHotkey
+    {
+        quint32 vk{ 0 };
+        quint32 mods{ 0 };
+        bool valid{ false };
+    };
+
+    struct HotkeyRegisterResult
+    {
+        bool captureOk{ false };
+        bool pinOk{ false };
+        bool printScreenOk{ true };
+        QString errorMessage;
+    };
+
     explicit GlobalShortcutFilter(QObject* parent = nullptr);
+    ~GlobalShortcutFilter() override;
+
+    HotkeyRegisterResult reloadHotkeys();
 
     bool nativeEventFilter(const QByteArray& eventType,
                            void* message,
-                           qintptr* result);
+                           qintptr* result) override;
+
+    static ParsedHotkey parseKeySequence(const QString& seqText);
+    static QString loadCaptureHotkey();
+    static QString loadPinHotkey();
+    static bool loadPrintScreenEnabled();
+    static void saveHotkeys(const QString& captureSeq,
+                            const QString& pinSeq,
+                            bool printScreenEnabled);
 
 private:
-    quint32 getNativeModifier(Qt::KeyboardModifiers modifiers);
-    quint32 nativeKeycode(Qt::Key key);
-    bool registerShortcut(quint32 nativeKey, quint32 nativeMods);
-    bool unregisterShortcut(quint32 nativeKey, quint32 nativeMods);
+    void unregisterAll();
+
+    bool m_printScreenRegistered{ false };
+    bool m_captureRegistered{ false };
+    bool m_pinRegistered{ false };
 };

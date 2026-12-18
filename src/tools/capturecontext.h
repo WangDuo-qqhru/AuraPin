@@ -32,6 +32,8 @@ struct CaptureContext
     int circleCount;
     // Mode of the capture widget
     bool fullscreen;
+    // Shape fill flag (used by CircleTool & ToolPropertyBar)
+    bool shapeFilled{ false };
     CaptureRequest request = CaptureRequest::GRAPHICAL_MODE;
 
     QPixmap selectedScreenshotArea() const;

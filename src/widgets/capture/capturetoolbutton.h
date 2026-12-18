@@ -30,6 +30,9 @@ public:
     CaptureTool* tool() const;
 
     void setColor(const QColor& c);
+    void setSelected(bool selected);
+    bool isSelected() const { return m_selected; }
+    CaptureTool::Type buttonType() const { return m_buttonType; }
     void animatedShow();
 
 protected:
@@ -48,8 +51,10 @@ private:
 
     QPropertyAnimation* m_emergeAnimation;
 
+    bool m_selected{ false };
     static QColor m_mainColor;
 
     void initButton();
     void updateIcon();
+    void applyButtonStyle();
 };

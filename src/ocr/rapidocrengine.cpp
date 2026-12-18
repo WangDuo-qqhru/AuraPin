@@ -1,0 +1,325 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "rapidocrengine.h"
+#include "ocrformatter.h"
+
+#include <QBuffer>
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QPointer>
+#include <QTextStream>
+
+RapidOcrEngine::RapidOcrEngine(QObject* parent)
+  : QObject(parent)
+  , m_timeoutTimer(new QTimer(this))
+{
+    m_timeoutTimer->setSingleShot(true);
+    m_timeoutTimer->setInterval(20000);
+    connect(m_timeoutTimer, &QTimer::timeout, this, &RapidOcrEngine::onTimeout);
+}
+
+RapidOcrEngine::~RapidOcrEngine()
+{
+    m_queue.clear();
+    stopProcess();
+}
+
+QString RapidOcrEngine::engineDirectory() const
+{
+    const QString appDir = QCoreApplication::applicationDirPath();
+    const QString bundledDir = appDir + QStringLiteral("/ocr");
+    if (QFileInfo::exists(bundledDir + QStringLiteral("/RapidOCR-json.exe"))) {
+        return bundledDir;
+    }
+    const QString devDir = QStringLiteral("E:/tools/RapidOCR-json");
+    if (QFileInfo::exists(devDir + QStringLiteral("/RapidOCR-json.exe"))) {
+        return devDir;
+    }
+    return bundledDir;
+}
+
+QString RapidOcrEngine::engineExecutablePath() const
+{
+    return engineDirectory() + QStringLiteral("/RapidOCR-json.exe");
+}
+
+bool RapidOcrEngine::isEngineAvailable() const
+{
+    return QFileInfo::exists(engineExecutablePath());
+}
+
+QVector<OcrLanguageProfile> RapidOcrEngine::availableProfiles() const
+{
+    QVector<OcrLanguageProfile> profiles;
+    const QString cfgPath =
+      engineDirectory() + QStringLiteral("/models/configs.txt");
+    QFile f(cfgPath);
+    if (f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        QTextStream in(&f);
+        QStringList lines;
+        while (!in.atEnd()) {
+            const QString line = in.readLine().trimmed();
+            if (!line.isEmpty()) {
+                lines.append(line);
+            }
+        }
+        for (int i = 0; i + 4 < lines.size(); i += 5) {
+            OcrLanguageProfile p;
+            p.name = lines.at(i);
+            p.det = lines.at(i + 1);
+            p.cls = lines.at(i + 2);
+            p.rec = lines.at(i + 3);
+            p.keys = lines.at(i + 4);
+            profiles.append(p);
+        }
+    }
+
+    if (profiles.isEmpty()) {
+        profiles.append({ QStringLiteral("简体中文(V4)"),
+                          QStringLiteral("ch_PP-OCRv4_det_infer.onnx"),
+                          QStringLiteral("ch_ppocr_mobile_v2.0_cls_infer.onnx"),
+                          QStringLiteral("rec_ch_PP-OCRv4_infer.onnx"),
+                          QStringLiteral("dict_chinese.txt") });
+    }
+    return profiles;
+}
+
+OcrLanguageProfile RapidOcrEngine::findProfile(const QString& profileName) const
+{
+    const auto list = availableProfiles();
+    for (const auto& p : list) {
+        if (p.name == profileName) {
+            return p;
+        }
+    }
+    return list.first();
+}
+
+void RapidOcrEngine::stopProcess()
+{
+    m_timeoutTimer->stop();
+    m_procReady = false;
+    m_stdoutBuffer.clear();
+    if (m_proc) {
+        m_proc->disconnect(this);
+        if (m_proc->state() != QProcess::NotRunning) {
+            m_proc->kill();
+            m_proc->waitForFinished(1500);
+        }
+        m_proc->deleteLater();
+        m_proc = nullptr;
+    }
+}
+
+void RapidOcrEngine::ensureProcessStarted(const QString& profileName)
+{
+    const OcrLanguageProfile profile = findProfile(profileName);
+    if (m_proc && m_proc->state() != QProcess::NotRunning &&
+        m_activeProfileName == profile.name) {
+        return;
+    }
+
+    stopProcess();
+    m_activeProfileName = profile.name;
+
+    m_proc = new QProcess(this);
+    m_proc->setWorkingDirectory(engineDirectory());
+    m_proc->setProcessChannelMode(QProcess::MergedChannels);
+
+    connect(m_proc,
+            &QProcess::readyReadStandardOutput,
+            this,
+            &RapidOcrEngine::onReadyReadStdout);
+    connect(m_proc,
+            &QProcess::errorOccurred,
+            this,
+            &RapidOcrEngine::onProcessError);
+    connect(
+      m_proc,
+      qOverload<int, QProcess::ExitStatus>(&QProcess::finished),
+      this,
+      &RapidOcrEngine::onProcessFinished);
+
+    const QStringList args = {
+        QStringLiteral("--models=models"),
+        QStringLiteral("--det=%1").arg(profile.det),
+        QStringLiteral("--cls=%1").arg(profile.cls),
+        QStringLiteral("--rec=%1").arg(profile.rec),
+        QStringLiteral("--keys=%1").arg(profile.keys),
+    };
+    m_proc->start(engineExecutablePath(), args);
+}
+
+quint64 RapidOcrEngine::recognize(const QImage& image,
+                                  const QString& profileName)
+{
+    const quint64 reqId = m_nextRequestId++;
+    if (image.isNull()) {
+        OcrResult err;
+        err.ok = false;
+        err.errorMessage = QStringLiteral("待识别图像为空");
+        QMetaObject::invokeMethod(
+          this,
+          [this, reqId, err]() { emit finished(reqId, err); },
+          Qt::QueuedConnection);
+        return reqId;
+    }
+
+    if (!isEngineAvailable()) {
+        OcrResult err;
+        err.ok = false;
+        err.errorMessage = QStringLiteral("未找到 RapidOCR-json.exe (%1)")
+                             .arg(engineExecutablePath());
+        QMetaObject::invokeMethod(
+          this,
+          [this, reqId, err]() { emit finished(reqId, err); },
+          Qt::QueuedConnection);
+        return reqId;
+    }
+
+    QByteArray pngBytes;
+    QBuffer buf(&pngBytes);
+    buf.open(QIODevice::WriteOnly);
+    image.save(&buf, "PNG");
+    buf.close();
+
+    QJsonObject reqObj;
+    reqObj.insert(QStringLiteral("image_base64"),
+                  QString::fromLatin1(pngBytes.toBase64()));
+    PendingRequest req;
+    req.id = reqId;
+    req.profileName = profileName;
+    req.jsonLine = QJsonDocument(reqObj).toJson(QJsonDocument::Compact) + '\n';
+    req.written = false;
+    m_queue.enqueue(req);
+
+    if (m_queue.size() == 1) {
+        startHeadRequest();
+    }
+    return reqId;
+}
+
+void RapidOcrEngine::startHeadRequest()
+{
+    if (m_queue.isEmpty() || m_queue.head().started) {
+        if (m_queue.isEmpty()) {
+            m_timeoutTimer->stop();
+        }
+        return;
+    }
+    PendingRequest& head = m_queue.head();
+    head.started = true;
+    ensureProcessStarted(head.profileName);
+    m_timeoutTimer->start();
+    if (m_procReady) {
+        flushPendingRequest();
+    }
+}
+
+void RapidOcrEngine::flushPendingRequest()
+{
+    if (m_queue.isEmpty() || m_queue.head().written || !m_proc || !m_procReady ||
+        m_proc->state() != QProcess::Running) {
+        return;
+    }
+    m_proc->write(m_queue.head().jsonLine);
+    m_queue.head().written = true;
+}
+
+void RapidOcrEngine::onReadyReadStdout()
+{
+    if (!m_proc) {
+        return;
+    }
+    m_stdoutBuffer.append(m_proc->readAllStandardOutput());
+
+    QPointer<RapidOcrEngine> self(this);
+    while (self && !m_stdoutBuffer.isEmpty()) {
+        const int nl = m_stdoutBuffer.indexOf('\n');
+        if (nl < 0) {
+            break;
+        }
+        const QByteArray line = m_stdoutBuffer.left(nl).trimmed();
+        m_stdoutBuffer.remove(0, nl + 1);
+        if (line.isEmpty()) {
+            continue;
+        }
+        if (line.contains("OCR init completed")) {
+            m_procReady = true;
+            flushPendingRequest();
+            continue;
+        }
+        if (line.startsWith('{') && !m_queue.isEmpty()) {
+            m_timeoutTimer->stop();
+            const PendingRequest doneReq = m_queue.dequeue();
+            const OcrResult res = OcrFormatter::parseRapidOcrJson(line);
+            emit finished(doneReq.id, res);
+            if (!self) {
+                return;
+            }
+            if (!m_queue.isEmpty()) {
+                startHeadRequest();
+            }
+        }
+    }
+}
+
+void RapidOcrEngine::onProcessError(QProcess::ProcessError)
+{
+    if (m_queue.isEmpty()) {
+        return;
+    }
+    m_timeoutTimer->stop();
+    const PendingRequest failedReq = m_queue.dequeue();
+    OcrResult res;
+    res.ok = false;
+    res.errorMessage = QStringLiteral("RapidOCR 引擎进程启动失败: %1")
+                         .arg(m_proc ? m_proc->errorString() : QString());
+    stopProcess();
+    QPointer<RapidOcrEngine> self(this);
+    emit finished(failedReq.id, res);
+    if (self && !m_queue.isEmpty()) {
+        startHeadRequest();
+    }
+}
+
+void RapidOcrEngine::onProcessFinished(int exitCode, QProcess::ExitStatus)
+{
+    m_procReady = false;
+    if (m_queue.isEmpty()) {
+        return;
+    }
+    m_timeoutTimer->stop();
+    const PendingRequest failedReq = m_queue.dequeue();
+    OcrResult res;
+    res.ok = false;
+    res.errorMessage =
+      QStringLiteral("RapidOCR 引擎意外退出 (退出码 %1)").arg(exitCode);
+    stopProcess();
+    QPointer<RapidOcrEngine> self(this);
+    emit finished(failedReq.id, res);
+    if (self && !m_queue.isEmpty()) {
+        startHeadRequest();
+    }
+}
+
+void RapidOcrEngine::onTimeout()
+{
+    if (m_queue.isEmpty()) {
+        return;
+    }
+    const PendingRequest failedReq = m_queue.dequeue();
+    stopProcess();
+    OcrResult res;
+    res.ok = false;
+    res.errorMessage = QStringLiteral("OCR 识别超时（超过 20 秒）");
+    QPointer<RapidOcrEngine> self(this);
+    emit finished(failedReq.id, res);
+    if (self && !m_queue.isEmpty()) {
+        startHeadRequest();
+    }
+}

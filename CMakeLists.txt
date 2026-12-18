@@ -1,7 +1,8 @@
 cmake_minimum_required(VERSION 3.22)
 # cmake_policy(SET CMP0076 OLD)
 
-set(FLAMESHOT_VERSION 15.0.0)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" AURAPIN_VERSION_RAW)
+string(STRIP "${AURAPIN_VERSION_RAW}" FLAMESHOT_VERSION)
 
 # Flameshot-org
 set(GIT_API_URL "https://api.github.com/repos/flameshot-org/flameshot/releases/latest")

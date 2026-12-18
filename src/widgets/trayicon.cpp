@@ -2,9 +2,14 @@
 #include "core/capturerequest.h"
 #include "core/flameshot.h"
 #include "core/flameshotdaemon.h"
+#ifdef Q_OS_WIN
+#include "core/globalshortcutfilter.h"
+#endif
 #include "core/qguiappcurrentscreen.h"
 #include "utils/confighandler.h"
 #include "utils/globalvalues.h"
+#include "utils/liquidglasstheme.h"
+#include "widgets/delaycountdownwidget.h"
 
 #include <QApplication>
 #include <QGuiApplication>
@@ -25,7 +30,7 @@ TrayIcon::TrayIcon(QObject* parent)
     initMenu();
     initScreenMenu();
 
-    setToolTip(QStringLiteral("Flameshot"));
+    setToolTip(QStringLiteral("AuraPin 极光贴图"));
 #if defined(Q_OS_MACOS)
     // Because of the following issues on MacOS "Catalina":
     // https://bugreports.qt.io/browse/QTBUG-86393
@@ -79,10 +84,8 @@ TrayIcon::TrayIcon(QObject* parent)
 
     if (ConfigHandler().showStartupLaunchMessage()) {
         showMessage(
-          "Flameshot",
-          QObject::tr(
-            "Hello, I'm here! Click icon in the tray to take a screenshot or "
-            "click with a right button to see more options."),
+          QStringLiteral("AuraPin 极光贴图"),
+          QStringLiteral("已在后台就绪！左键单击托盘图标立即截图，右键查看更多工具。"),
           icon,
           3000);
     }
@@ -98,19 +101,24 @@ TrayIcon::~TrayIcon()
     delete m_menu;
 }
 
-#if !defined(DISABLE_UPDATE_CHECKER)
-QAction* TrayIcon::appUpdates()
-{
-    return m_appUpdates;
-}
-#endif
-
 void TrayIcon::initMenu()
 {
     m_menu = new QMenu();
+    m_menu->setStyleSheet(LiquidGlass::menuStyleSheet(LiquidGlass::currentPalette()));
+    connect(m_menu, &QMenu::aboutToShow, this, [this]() {
+        m_menu->setStyleSheet(
+          LiquidGlass::menuStyleSheet(LiquidGlass::currentPalette()));
+        if (m_delayMenu) {
+            m_delayMenu->setStyleSheet(
+              LiquidGlass::menuStyleSheet(LiquidGlass::currentPalette()));
+        }
+        if (m_screenMenu) {
+            m_screenMenu->setStyleSheet(
+              LiquidGlass::menuStyleSheet(LiquidGlass::currentPalette()));
+        }
+    });
 
-    m_captureAction = new QAction(tr("&Take Screenshot"), this);
-
+    m_captureAction = new QAction(QStringLiteral("立即截图 (Ctrl+1)"), this);
     updateCaptureActionShortcut();
 
     connect(m_captureAction, &QAction::triggered, this, [this]() {
@@ -119,91 +127,92 @@ void TrayIcon::initMenu()
         if (currentMacOsVersion >= QOperatingSystemVersion::MacOSBigSur) {
             startGuiCapture();
         } else {
-            // It seems it is not relevant for MacOS BigSur (Wait 400 ms to hide
-            // the QMenu)
             QTimer::singleShot(400, this, [this]() { startGuiCapture(); });
         }
 #else
-    // Wait 400 ms to hide the QMenu
-    QTimer::singleShot(400, this, [this]() {
-        startGuiCapture();
-    });
+        QTimer::singleShot(250, this, [this]() { startGuiCapture(); });
 #endif
     });
-    m_launcherAction = new QAction(tr("&Open Launcher"), this);
-    connect(m_launcherAction,
-            &QAction::triggered,
-            Flameshot::instance(),
-            &Flameshot::launcher);
-    auto* configAction = new QAction(tr("&Configuration"), this);
-    connect(configAction,
-            &QAction::triggered,
-            Flameshot::instance(),
-            &Flameshot::config);
-    m_infoAction = new QAction(tr("&About"), this);
-    connect(m_infoAction,
-            &QAction::triggered,
-            Flameshot::instance(),
-            &Flameshot::info);
 
-#if !defined(DISABLE_UPDATE_CHECKER)
-    m_appUpdates = new QAction(tr("Check for updates"), this);
-    connect(m_appUpdates,
+    auto* pinClipboardAction =
+      new QAction(QStringLiteral("贴出剪贴板内容"), this);
+    connect(m_menu, &QMenu::aboutToShow, this, [this, pinClipboardAction]() {
+#ifdef Q_OS_WIN
+        const QString capKey = GlobalShortcutFilter::loadCaptureHotkey();
+        const QString pinKey = GlobalShortcutFilter::loadPinHotkey();
+        if (m_captureAction) {
+            m_captureAction->setText(
+              capKey.isEmpty() ? QStringLiteral("立即截图")
+                               : QStringLiteral("立即截图 (%1)").arg(capKey));
+        }
+        pinClipboardAction->setText(
+          pinKey.isEmpty() ? QStringLiteral("贴出剪贴板内容")
+                           : QStringLiteral("贴出剪贴板内容 (%1)").arg(pinKey));
+#endif
+    });
+    connect(pinClipboardAction, &QAction::triggered, this, []() {
+        QTimer::singleShot(80, []() { FlameshotDaemon::pinFromClipboard(); });
+    });
+
+    auto* restorePinsAction =
+      new QAction(QStringLiteral("取消所有贴图鼠标穿透"), this);
+    connect(restorePinsAction,
             &QAction::triggered,
             FlameshotDaemon::instance(),
-            &FlameshotDaemon::checkForUpdates);
+            &FlameshotDaemon::disableAllPinClickThrough);
 
-    connect(FlameshotDaemon::instance(),
-            &FlameshotDaemon::newVersionAvailable,
-            this,
-            [this](const QVersionNumber& version) {
-                if (ConfigHandler().checkForUpdates()) {
-                    QString newVersion =
-                      tr("Download version %1").arg(version.toString());
-                    m_appUpdates->setText(newVersion);
-                    m_appUpdates->setVisible(true);
-
-                    // hack to work around menu not updating when the text /
-                    // visibility is modified Force menu refresh by removing and
-                    // re-adding the action
-                    m_menu->removeAction(m_appUpdates);
-                    m_menu->insertAction(m_infoAction, m_appUpdates);
-                }
-            });
-    updateCheckUpdatesMenuVisibility();
-#endif
-
-    QAction* quitAction = new QAction(tr("&Quit"), this);
-    connect(quitAction, &QAction::triggered, qApp, &QCoreApplication::quit);
-
-#ifdef ENABLE_IMGUR
-    // recent screenshots
-    QAction* recentAction = new QAction(tr("&Latest Uploads"), this);
-    connect(recentAction,
+    auto* closeAllPinsAction = new QAction(QStringLiteral("关闭所有贴图"), this);
+    connect(closeAllPinsAction,
             &QAction::triggered,
-            Flameshot::instance(),
-            &Flameshot::history);
-#endif
-    auto* openSavePathAction = new QAction(tr("&Open Save Path"), this);
+            FlameshotDaemon::instance(),
+            &FlameshotDaemon::closeAllPins);
+
+    auto* ocrDirectCopyAction =
+      new QAction(QStringLiteral("OCR 静默直接复制（不弹窗）"), this);
+    ocrDirectCopyAction->setCheckable(true);
+    connect(m_menu, &QMenu::aboutToShow, ocrDirectCopyAction, [ocrDirectCopyAction]() {
+        ocrDirectCopyAction->setChecked(FlameshotDaemon::isOcrDirectCopy());
+    });
+    connect(ocrDirectCopyAction, &QAction::triggered, this, [](bool on) {
+        FlameshotDaemon::setOcrDirectCopy(on);
+    });
+
+    auto* openSavePathAction = new QAction(QStringLiteral("打开保存目录"), this);
     connect(openSavePathAction,
             &QAction::triggered,
             Flameshot::instance(),
             &Flameshot::openSavePath);
 
+    auto* configAction = new QAction(QStringLiteral("偏好设置..."), this);
+    connect(configAction,
+            &QAction::triggered,
+            Flameshot::instance(),
+            &Flameshot::config);
+
+    QAction* quitAction = new QAction(QStringLiteral("退出"), this);
+    connect(quitAction, &QAction::triggered, qApp, &QCoreApplication::quit);
+
+    m_delayMenu = new QMenu(QStringLiteral("延迟截图"), m_menu);
+    m_delayMenu->setStyleSheet(
+      LiquidGlass::menuStyleSheet(LiquidGlass::currentPalette()));
+    for (int sec : { 3, 5, 10 }) {
+        QAction* act =
+          m_delayMenu->addAction(QStringLiteral("延迟 %1 秒截图").arg(sec));
+        connect(act, &QAction::triggered, this, [this, sec]() {
+            startDelayedCapture(sec);
+        });
+    }
+
     m_menu->addAction(m_captureAction);
-    m_menu->addAction(m_launcherAction);
+    m_menu->addMenu(m_delayMenu);
+    m_menu->addAction(pinClipboardAction);
     m_menu->addSeparator();
-#ifdef ENABLE_IMGUR
-    m_menu->addAction(recentAction);
-#endif
+    m_menu->addAction(restorePinsAction);
+    m_menu->addAction(closeAllPinsAction);
+    m_menu->addAction(ocrDirectCopyAction);
+    m_menu->addSeparator();
     m_menu->addAction(openSavePathAction);
-    m_menu->addSeparator();
     m_menu->addAction(configAction);
-    m_menu->addSeparator();
-#if !defined(DISABLE_UPDATE_CHECKER)
-    m_menu->addAction(m_appUpdates);
-#endif
-    m_menu->addAction(m_infoAction);
     m_menu->addSeparator();
     m_menu->addAction(quitAction);
 }
@@ -220,25 +229,6 @@ void TrayIcon::updateCaptureActionShortcut()
 #endif
 }
 
-#if !defined(DISABLE_UPDATE_CHECKER)
-void TrayIcon::updateCheckUpdatesMenuVisibility()
-{
-    if (m_appUpdates == nullptr) {
-        return;
-    }
-
-    bool autoCheckEnabled = ConfigHandler().checkForUpdates();
-    if (autoCheckEnabled) {
-        // When auto-check is enabled, hide the menu item initially
-        // It will be shown when a new version is available via a callback
-        m_appUpdates->setVisible(false);
-    } else {
-        m_appUpdates->setVisible(true);
-        m_appUpdates->setText(tr("Check for updates"));
-    }
-}
-#endif
-
 void TrayIcon::initScreenMenu()
 {
 #ifndef Q_OS_MACOS
@@ -247,23 +237,22 @@ void TrayIcon::initScreenMenu()
         return;
     }
 
-    m_screenMenu = new QMenu(tr("Select Screen"));
+    m_screenMenu = new QMenu(QStringLiteral("选择屏幕截图"));
+    m_screenMenu->setStyleSheet(
+      LiquidGlass::menuStyleSheet(LiquidGlass::currentPalette()));
 
     QList<QAction*> actions = m_menu->actions();
-    int index = actions.indexOf(m_launcherAction);
+    int index = actions.indexOf(m_captureAction);
     if (index >= 0 && index + 1 < actions.size()) {
         m_menu->insertMenu(actions[index + 1], m_screenMenu);
     } else {
         m_menu->addMenu(m_screenMenu);
     }
 
-    QScreen* currentScreen = QGuiAppCurrentScreen().currentScreen();
-    int currentIndex = screens.indexOf(currentScreen);
-
     for (int i = 0; i < screens.size(); ++i) {
         QScreen* screen = screens[i];
         QRect geom = screen->geometry();
-        QString screenDescription = tr("Monitor %1: %2 (%3x%4)")
+        QString screenDescription = QStringLiteral("显示器 %1: %2 (%3×%4)")
                                       .arg(i + 1)
                                       .arg(screen->name())
                                       .arg(geom.width())
@@ -271,7 +260,6 @@ void TrayIcon::initScreenMenu()
 
         QAction* screenAction = m_screenMenu->addAction(screenDescription);
         connect(screenAction, &QAction::triggered, this, [this, i]() {
-            // Wait and hide the menu
             QTimer::singleShot(
               100, this, [this, i]() { startGuiCaptureOnScreen(i); });
         });
@@ -283,7 +271,11 @@ void TrayIcon::startGuiCapture()
 {
     auto* widget = Flameshot::instance()->gui();
 #if !defined(DISABLE_UPDATE_CHECKER)
-    FlameshotDaemon::instance()->showUpdateNotificationIfAvailable(widget);
+    if (widget && FlameshotDaemon::instance()) {
+        FlameshotDaemon::instance()->showUpdateNotificationIfAvailable(widget);
+    }
+#else
+    Q_UNUSED(widget)
 #endif
 }
 
@@ -292,4 +284,19 @@ void TrayIcon::startGuiCaptureOnScreen(int screenIndex)
     CaptureRequest req(CaptureRequest::GRAPHICAL_MODE, 400);
     req.setSelectedMonitor(screenIndex);
     Flameshot::instance()->requestCapture(req);
+}
+
+void TrayIcon::startDelayedCapture(int seconds)
+{
+    if (m_delayCountdown) {
+        m_delayCountdown->cancel();
+        m_delayCountdown.clear();
+    }
+    m_delayCountdown = new DelayCountdownWidget(seconds);
+    connect(m_delayCountdown,
+            &DelayCountdownWidget::countdownFinished,
+            this,
+            &TrayIcon::startGuiCapture);
+    m_delayCountdown->show();
+    m_delayCountdown->raise();
 }

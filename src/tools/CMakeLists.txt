@@ -39,8 +39,16 @@ target_sources(
   flameshot
   PRIVATE pin/pintool.h
           pin/pinwidget.h
+          pin/clipboardpinmanager.h
+          pin/colorpinwidget.h
+          pin/filepinwidget.h
+          pin/textpinwidget.h
           pin/pintool.cpp
-          pin/pinwidget.cpp)
+          pin/pinwidget.cpp
+          pin/clipboardpinmanager.cpp
+          pin/colorpinwidget.cpp
+          pin/filepinwidget.cpp
+          pin/textpinwidget.cpp)
 target_sources(flameshot PRIVATE rectangle/rectangletool.h rectangle/rectangletool.cpp)
 target_sources(flameshot PRIVATE redo/redotool.h redo/redotool.cpp)
 target_sources(flameshot PRIVATE save/savetool.h save/savetool.cpp)

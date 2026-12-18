@@ -32,6 +32,7 @@ public:
 
     void setIgnoreMouse(bool ignore);
     void setIdleCentralCursor(const QCursor& cursor);
+    void beginSelectionDragAt(const QPoint& startPos);
 
     void setGeometryAnimated(const QRect& r);
     void setGeometry(const QRect& r);

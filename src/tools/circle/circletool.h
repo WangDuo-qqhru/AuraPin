@@ -17,10 +17,16 @@ public:
 
     CaptureTool* copy(QObject* parent = nullptr) override;
     void process(QPainter& painter, const QPixmap& pixmap) override;
+    void setFilled(bool filled) { m_filled = filled; }
+    bool isFilled() const { return m_filled; }
 
 protected:
     CaptureTool::Type type() const override;
 
 public slots:
     void pressed(CaptureContext& context) override;
+    void drawStart(const CaptureContext& context) override;
+
+private:
+    bool m_filled{ false };
 };

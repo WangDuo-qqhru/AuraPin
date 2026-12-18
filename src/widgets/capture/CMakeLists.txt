@@ -11,7 +11,10 @@ target_sources(
         selectionwidget.h
         magnifierwidget.h
         notifierbox.h
-        modificationcommand.h)
+        modificationcommand.h
+        toolpropertybar.h
+        sidequickbar.h
+        shortcutoverlaywidget.h)
 
 target_sources(
         flameshot
@@ -25,4 +28,7 @@ target_sources(
         notifierbox.cpp
         selectionwidget.cpp
         magnifierwidget.cpp
-        modificationcommand.cpp)
+        modificationcommand.cpp
+        toolpropertybar.cpp
+        sidequickbar.cpp
+        shortcutoverlaywidget.cpp)
