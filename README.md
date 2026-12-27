@@ -166,6 +166,7 @@ AuraPin/
 
 | 版本 | 发布日期 | 核心变更摘要 | 安装包产物 |
 | --- | --- | --- | --- |
+| **v2.1.1** | 2026-12-27 | **智能吸附引擎升级**：支持浏览器/软件纯内容视口（扣掉顶栏/地址栏）精准吸附、UIA 容器优先级队列深层采集、以及无结构化控件时自动融合局部视觉卡片 | `release/AuraPin-Setup-2.1.1.exe` |
 | **v2.1.0** | 2026-12-27 | **原生录屏重构与极致瘦身**：Windows 原生 Media Foundation (H.264) + 内置 GIF89a 编码器替换 FFmpeg；主题精简为唯一「通透液态玻璃」；清理旧配置死代码与无用渲染 DLL，OCR 默认内置 PP-OCRv4 中英模型 | `release/AuraPin-Setup-2.1.0.exe` |
 | **v2.0.2** | 2026-12-18 | **开源仓库治理与 Linux 预研骨架**：重构 `.github/workflows/ci.yml`（Windows 自动单测/构建 + Ubuntu Linux 预览构建），定制 AuraPin 双语 Issue 模板，更新 CMake / NSIS 主页链接并保留全套 Linux 打包骨架 | `release/AuraPin-Setup-2.0.2.exe` |
 | **v2.0.1** | 2026-12-18 | **开源合规与可移植性升级**：补齐 `NOTICE` 与 `THIRD_PARTY_LICENSES.md` 并随包安装分发；全面替换为环境变量构建与探测（零个人硬编码路径）；更新 CPack 元数据 | `release/AuraPin-Setup-2.0.1.exe` |
@@ -202,7 +203,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\run-tests.ps1
 powershell -ExecutionPolicy Bypass -File .\scripts\build-installer.ps1 -Reconfigure
 
 # 3. 升级版本号并发版（自动更新 VERSION、跑单测、重打包、汇总 SHA256SUMS.txt，可选提交与打 Tag）
-powershell -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Version 2.1.0 -Commit -Tag
+powershell -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Version 2.1.1 -Commit -Tag
 
 # 4. 调试或重看首次启动引导向导
 .\dist\AuraPin.exe --welcome

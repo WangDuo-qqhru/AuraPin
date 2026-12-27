@@ -8,6 +8,7 @@
 #include <QScreen>
 #include <algorithm>
 #include <cmath>
+#include <deque>
 
 #ifdef Q_OS_WIN
 #ifndef NOMINMAX
@@ -112,6 +113,42 @@ bool isSimilarRect(const QRect& a, const QRect& b, int tol = 4)
            std::abs(a.right() - b.right()) <= tol &&
            std::abs(a.bottom() - b.bottom()) <= tol;
 }
+
+bool isDistinctSubRegion(const QRect& ctrl, const QRect& winRect)
+{
+    if (ctrl.width() < 20 || ctrl.height() < 16) {
+        return false;
+    }
+    const int dL = ctrl.left() - winRect.left();
+    const int dT = ctrl.top() - winRect.top();
+    const int dR = winRect.right() - ctrl.right();
+    const int dB = winRect.bottom() - ctrl.bottom();
+    const int maxInset = std::max({ dL, dT, dR, dB });
+    const int sumInset = std::max(0, dL) + std::max(0, dT) + std::max(0, dR) +
+                         std::max(0, dB);
+    return maxInset >= 16 || sumInset >= 24;
+}
+
+#ifdef Q_OS_WIN
+bool isPriorityContainerControlType(CONTROLTYPEID ct)
+{
+    switch (ct) {
+        case UIA_DocumentControlTypeId:
+        case UIA_PaneControlTypeId:
+        case UIA_GroupControlTypeId:
+        case UIA_WindowControlTypeId:
+        case UIA_CustomControlTypeId:
+        case UIA_TabControlTypeId:
+        case UIA_ListControlTypeId:
+        case UIA_TableControlTypeId:
+        case UIA_TreeControlTypeId:
+        case UIA_EditControlTypeId:
+            return true;
+        default:
+            return false;
+    }
+}
+#endif
 
 #ifdef Q_OS_WIN
 struct PhysicalMonitorInfo
@@ -372,10 +409,26 @@ QRect SmartRegionDetector::physicalToLogical(const QRect& physicalRect) const
 void SmartRegionDetector::cacheWindowControls(WindowInfo& win,
                                               void* cacheReqPtr,
                                               void* trueCondPtr,
-                                              qint64 deadlineMs)
+                                              qint64 deadlineMs,
+                                              int maxNodes,
+                                              int maxDepth)
 {
 #ifdef Q_OS_WIN
     HWND hwnd = reinterpret_cast<HWND>(win.hwnd);
+    RECT clientRc{};
+    if (GetClientRect(hwnd, &clientRc)) {
+        POINT tl{ clientRc.left, clientRc.top };
+        POINT br{ clientRc.right, clientRc.bottom };
+        if (ClientToScreen(hwnd, &tl) && ClientToScreen(hwnd, &br)) {
+            QRect clientPhys(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
+            clientPhys = clientPhys.intersected(win.physicalRect);
+            if (clientPhys.width() >= 20 && clientPhys.height() >= 16 &&
+                isDistinctSubRegion(clientPhys, win.physicalRect)) {
+                win.cachedPhysicalControls.append(clientPhys);
+            }
+        }
+    }
+
     ChildWinEnumCtx childCtx{ win.physicalRect, &win.cachedPhysicalControls };
     EnumChildWindows(hwnd, enumChildWinProc, reinterpret_cast<LPARAM>(&childCtx));
 
@@ -397,31 +450,30 @@ void SmartRegionDetector::cacheWindowControls(WindowInfo& win,
         IUIAutomationElement* elem;
         int depth;
     };
-    QQueue<Node> queue;
-    queue.enqueue({ rootElem, 0 });
+    std::deque<Node> queue;
+    queue.push_back({ rootElem, 0 });
 
     QElapsedTimer timer;
     timer.start();
     int visited = 0;
-    constexpr int kMaxNodesPerWin = 350;
-    constexpr int kMaxDepth = 8;
 
-    while (!queue.isEmpty()) {
-        Node cur = queue.dequeue();
-        if (timer.elapsed() >= deadlineMs || visited >= kMaxNodesPerWin) {
+    while (!queue.empty()) {
+        Node cur = queue.front();
+        queue.pop_front();
+        if (timer.elapsed() >= deadlineMs || visited >= maxNodes) {
             cur.elem->Release();
             continue;
         }
         ++visited;
 
-        if (cur.depth < kMaxDepth) {
+        if (cur.depth < maxDepth) {
             IUIAutomationElementArray* children = nullptr;
             if (SUCCEEDED(cur.elem->FindAllBuildCache(
                   TreeScope_Children, trueCond, cacheReq, &children)) &&
                 children) {
                 int len = 0;
                 children->get_Length(&len);
-                const int cap = std::min(len, 120);
+                const int cap = std::min(len, 140);
                 for (int i = 0; i < cap; ++i) {
                     IUIAutomationElement* ch = nullptr;
                     if (FAILED(children->GetElement(i, &ch)) || !ch) {
@@ -431,14 +483,23 @@ void SmartRegionDetector::cacheWindowControls(WindowInfo& win,
                     ch->get_CachedIsOffscreen(&isOff);
                     RECT br{};
                     HRESULT hrBr = ch->get_CachedBoundingRectangle(&br);
+                    CONTROLTYPEID ct = 0;
+                    ch->get_CachedControlType(&ct);
                     QRect childPhys(
                       br.left, br.top, br.right - br.left, br.bottom - br.top);
                     QRect clipped = childPhys.intersected(win.physicalRect);
                     if (!isOff && SUCCEEDED(hrBr) && clipped.width() >= 12 &&
                         clipped.height() >= 12) {
                         win.cachedPhysicalControls.append(clipped);
-                        if (visited + queue.size() < kMaxNodesPerWin) {
-                            queue.enqueue({ ch, cur.depth + 1 });
+                        if (visited + static_cast<int>(queue.size()) < maxNodes) {
+                            const bool priorityContainer =
+                              isPriorityContainerControlType(ct) ||
+                              (clipped.width() >= 120 && clipped.height() >= 80);
+                            if (priorityContainer) {
+                                queue.push_front({ ch, cur.depth + 1 });
+                            } else {
+                                queue.push_back({ ch, cur.depth + 1 });
+                            }
                             continue;
                         }
                     }
@@ -454,6 +515,8 @@ void SmartRegionDetector::cacheWindowControls(WindowInfo& win,
     Q_UNUSED(cacheReqPtr)
     Q_UNUSED(trueCondPtr)
     Q_UNUSED(deadlineMs)
+    Q_UNUSED(maxNodes)
+    Q_UNUSED(maxDepth)
 #endif
 }
 
@@ -472,6 +535,7 @@ void SmartRegionDetector::captureDesktopWindows()
         if (SUCCEEDED(uia->CreateCacheRequest(&cacheReq)) && cacheReq) {
             cacheReq->AddProperty(UIA_BoundingRectanglePropertyId);
             cacheReq->AddProperty(UIA_IsOffscreenPropertyId);
+            cacheReq->AddProperty(UIA_ControlTypePropertyId);
             cacheReq->put_TreeScope(TreeScope_Element);
         }
         uia->CreateTrueCondition(&trueCond);
@@ -486,10 +550,15 @@ void SmartRegionDetector::captureDesktopWindows()
         info.hwnd = reinterpret_cast<quintptr>(pair.first);
         info.physicalRect = pair.second;
 
-        // Pre-cache controls for the top 8 visible desktop windows within 160ms budget
-        if (cachedWinCount < 8 && totalBudget.elapsed() < 160) {
-            qint64 remaining = std::max<qint64>(10, 160 - totalBudget.elapsed());
-            cacheWindowControls(info, cacheReq, trueCond, remaining);
+        // 活跃最顶层窗口给足节点与深度配额，其余窗口分层控制耗时在 240ms 内
+        if (cachedWinCount < 8 && totalBudget.elapsed() < 240) {
+            const int maxNodes =
+              (cachedWinCount == 0) ? 700 : (cachedWinCount == 1 ? 360 : 160);
+            const int maxDepth =
+              (cachedWinCount == 0) ? 12 : (cachedWinCount == 1 ? 10 : 7);
+            qint64 remaining = std::max<qint64>(12, 240 - totalBudget.elapsed());
+            cacheWindowControls(
+              info, cacheReq, trueCond, remaining, maxNodes, maxDepth);
             ++cachedWinCount;
         }
         m_windows.append(std::move(info));
@@ -540,7 +609,47 @@ void SmartRegionDetector::setScreenshotImage(const QImage& rgb32Image,
                 w.cachedLogicalControls.append(cl);
             }
         }
+
+        // 一次性探测窗口顶部浏览器/工具栏分界线，补充纯内容视口候选（零悬停抖动）
+        if (w.logicalRect.width() >= 360 && w.logicalRect.height() >= 240) {
+            const QRect winImgRect(
+              qRound(w.logicalRect.x() * m_dpr),
+              qRound(w.logicalRect.y() * m_dpr),
+              qRound(w.logicalRect.width() * m_dpr),
+              qRound(w.logicalRect.height() * m_dpr));
+            const QRect vpImg = detectContentViewport(m_image, winImgRect);
+            if (!vpImg.isEmpty()) {
+                QRect vpLog(qRound(vpImg.x() / m_dpr),
+                            qRound(vpImg.y() / m_dpr),
+                            std::max(1, qRound(vpImg.width() / m_dpr)),
+                            std::max(1, qRound(vpImg.height() / m_dpr)));
+                vpLog = vpLog.intersected(w.logicalRect);
+                if (isDistinctSubRegion(vpLog, w.logicalRect)) {
+                    bool dup = false;
+                    for (const QRect& existing : w.cachedLogicalControls) {
+                        if (isSimilarRect(existing, vpLog, 8)) {
+                            dup = true;
+                            break;
+                        }
+                    }
+                    if (!dup) {
+                        w.cachedLogicalControls.append(vpLog);
+                    }
+                }
+            }
+        }
     }
+}
+
+void SmartRegionDetector::setTestWindowRegions(
+  const QRect& winLogicalRect,
+  const QVector<QRect>& controlLogicalRects)
+{
+    m_windows.clear();
+    WindowInfo info;
+    info.logicalRect = winLogicalRect;
+    info.cachedLogicalControls = controlLogicalRects;
+    m_windows.append(std::move(info));
 }
 
 QVector<QRect> SmartRegionDetector::detectRegionsAt(const QPoint& logicalPos,
@@ -556,9 +665,11 @@ QVector<QRect> SmartRegionDetector::detectRegionsAt(const QPoint& logicalPos,
                               qRound(m_image.width() / m_dpr),
                               qRound(m_image.height() / m_dpr));
 
+    const WindowInfo* hitWin = nullptr;
+    bool hasSmallStructuredSubControl = false;
+
     if (!forceVisualOnly) {
         // Pure in-memory Z-order lookup: first visible window containing logicalPos
-        const WindowInfo* hitWin = nullptr;
         for (const auto& win : m_windows) {
             if (win.logicalRect.contains(logicalPos)) {
                 hitWin = &win;
@@ -571,19 +682,21 @@ QVector<QRect> SmartRegionDetector::detectRegionsAt(const QPoint& logicalPos,
               qint64(hitWin->logicalRect.width()) * hitWin->logicalRect.height();
             candidates.append(hitWin->logicalRect);
             for (const QRect& ctrl : hitWin->cachedLogicalControls) {
-                if (ctrl.width() >= 20 && ctrl.height() >= 16 &&
-                    ctrl.contains(logicalPos)) {
+                if (ctrl.contains(logicalPos) &&
+                    isDistinctSubRegion(ctrl, hitWin->logicalRect)) {
+                    candidates.append(ctrl);
                     const qint64 ctrlArea = qint64(ctrl.width()) * ctrl.height();
-                    if (ctrlArea * 10 < winArea * 9) {
-                        candidates.append(ctrl);
+                    if (ctrlArea * 100 < winArea * 65) {
+                        hasSmallStructuredSubControl = true;
                     }
                 }
             }
         }
     }
 
-    // Visual engine runs ONLY when forced (Alt) OR no structural window/control matched
-    if (forceVisualOnly || candidates.isEmpty()) {
+    // 强制视觉模式(Alt)、未命中窗口、或窗口内无小结构化控件时，自动融合局部视觉边框
+    if (forceVisualOnly || candidates.isEmpty() ||
+        (hitWin && !hasSmallStructuredSubControl)) {
         QPoint imgPt(qRound(logicalPos.x() * m_dpr),
                      qRound(logicalPos.y() * m_dpr));
         QRect visImg = detectVisualRegionAt(m_image, imgPt);
@@ -594,7 +707,21 @@ QVector<QRect> SmartRegionDetector::detectRegionsAt(const QPoint& logicalPos,
                          std::max(1, qRound(visImg.height() / m_dpr)));
             visLog = visLog.intersected(boundsLogical);
             if (visLog.width() >= 16 && visLog.height() >= 16) {
-                candidates.append(visLog);
+                bool allowAppend = true;
+                if (hitWin && !forceVisualOnly) {
+                    const qint64 winArea =
+                      qint64(hitWin->logicalRect.width()) *
+                      hitWin->logicalRect.height();
+                    const qint64 visArea =
+                      qint64(visLog.width()) * visLog.height();
+                    if (visArea * 100 >= winArea * 70 ||
+                        !hitWin->logicalRect.contains(visLog)) {
+                        allowAppend = false;
+                    }
+                }
+                if (allowAppend) {
+                    candidates.append(visLog);
+                }
             }
         }
     }
@@ -1015,5 +1142,60 @@ QRect SmartRegionDetector::detectVisualRegionAt(const QImage& rawImg,
         }
     }
 
+    return {};
+}
+
+QRect SmartRegionDetector::detectContentViewport(const QImage& rawImg,
+                                                 const QRect& winImgRect)
+{
+    QImage img = ensureRgb32(rawImg);
+    if (img.isNull()) {
+        return {};
+    }
+    const QRect wr = winImgRect.normalized().intersected(img.rect());
+    if (wr.width() < 360 || wr.height() < 240) {
+        return {};
+    }
+
+    const int x0 = wr.left() + 8;
+    const int x1 = wr.right() - 8;
+    if (x1 <= x0 + 100) {
+        return {};
+    }
+    const int stepX = std::max(1, (x1 - x0) / 140);
+    int sampleCount = 0;
+    for (int x = x0; x <= x1; x += stepX) {
+        ++sampleCount;
+    }
+    const int minStrongHits = std::max(10, qRound(sampleCount * 0.78));
+
+    const int yMin = wr.top() + 28;
+    const int yMax =
+      std::min(wr.bottom() - 140, wr.top() + std::min(180, wr.height() / 3));
+    if (yMax <= yMin) {
+        return {};
+    }
+
+    int bestSplitY = -1;
+    for (int y = yMin; y <= yMax; ++y) {
+        const QRgb* cur = reinterpret_cast<const QRgb*>(img.constScanLine(y));
+        const QRgb* prev =
+          reinterpret_cast<const QRgb*>(img.constScanLine(y - 1));
+        int hits = 0;
+        for (int x = x0; x <= x1; x += stepX) {
+            if (maxRgbDiff(cur[x], prev[x]) >= 12) {
+                ++hits;
+            }
+        }
+        if (hits >= minStrongHits) {
+            // 连续扫描取最下方一条贯穿分隔线（通常正对应地址栏/书签栏下沿与网页分界）
+            bestSplitY = y;
+        }
+    }
+
+    if (bestSplitY > 0 && (wr.bottom() - bestSplitY + 1) >= 140) {
+        return QRect(
+          wr.left(), bestSplitY, wr.width(), wr.bottom() - bestSplitY + 1);
+    }
     return {};
 }

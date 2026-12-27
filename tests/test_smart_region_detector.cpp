@@ -116,6 +116,84 @@ private slots:
           SmartRegionDetector::detectVisualRegionAt(img, QPoint(400, 300));
         QVERIFY(detected.isEmpty());
     }
+
+    void testBrowserViewportPreservedOverNinetyPercent()
+    {
+        QImage img(2560, 1550, QImage::Format_RGB32);
+        img.fill(Qt::white);
+
+        SmartRegionDetector detector;
+        detector.setScreenshotImage(img, 1.0, QPoint(0, 0));
+
+        const QRect fullWin(0, 0, 2560, 1550);
+        // 占整窗 94.8% 面积的纯网页视口（仅顶部扣除 81px 标签/地址栏）
+        const QRect viewport(0, 81, 2560, 1469);
+        detector.setTestWindowRegions(fullWin, { viewport });
+
+        // 光标位于网页区域内：首位应精准吸附纯网页视口，次位为整窗
+        const QVector<QRect> inPage =
+          detector.detectRegionsAt(QPoint(800, 264), false);
+        QVERIFY(inPage.size() >= 2);
+        QCOMPARE(inPage.at(0), viewport);
+        QCOMPARE(inPage.at(1), fullWin);
+
+        // 光标位于顶栏标题/标签区：首位应直接吸附整窗
+        const QVector<QRect> inTitle =
+          detector.detectRegionsAt(QPoint(800, 20), false);
+        QVERIFY(!inTitle.isEmpty());
+        QCOMPARE(inTitle.at(0), fullWin);
+    }
+
+    void testDetectTopChromeViewportVisual()
+    {
+        QImage img(1200, 800, QImage::Format_RGB32);
+        img.fill(Qt::white);
+        QPainter p(&img);
+        // 顶部 80px 浏览器标签/地址栏灰底 + 1px 深色分割线
+        p.fillRect(QRect(0, 0, 1200, 80), QColor(232, 236, 241));
+        p.fillRect(QRect(0, 80, 1200, 1), QColor(205, 212, 222));
+        p.end();
+
+        const QRect vp = SmartRegionDetector::detectContentViewport(
+          img, QRect(0, 0, 1200, 800));
+        QVERIFY(vp.isValid());
+        QCOMPARE(vp.left(), 0);
+        QCOMPARE(vp.width(), 1200);
+        QVERIFY(std::abs(vp.top() - 80) <= 2);
+        QVERIFY(vp.height() >= 718);
+    }
+
+    void testVisualCardFallbackInsideWindow()
+    {
+        QImage img(1200, 800, QImage::Format_RGB32);
+        img.fill(Qt::white);
+        QPainter p(&img);
+        // 网页内绘制一个 360x200 表单卡片（无任何 UIA 子节点）
+        p.fillRect(QRect(300, 220, 360, 200), QColor(244, 247, 252));
+        p.setPen(QPen(QColor(195, 205, 220), 2));
+        p.drawRect(QRect(300, 220, 359, 199));
+        p.end();
+
+        SmartRegionDetector detector;
+        detector.setScreenshotImage(img, 1.0, QPoint(0, 0));
+        const QRect fullWin(0, 0, 1200, 800);
+        const QRect viewport(0, 80, 1200, 720);
+        detector.setTestWindowRegions(fullWin, { viewport });
+
+        // 悬停卡片内（未按 Alt）：自动吸附 360x200 卡片
+        const QVector<QRect> onCard =
+          detector.detectRegionsAt(QPoint(460, 310), false);
+        QVERIFY(onCard.size() >= 2);
+        QVERIFY(std::abs(onCard.at(0).left() - 300) <= 6);
+        QVERIFY(std::abs(onCard.at(0).top() - 220) <= 6);
+        QVERIFY(std::abs(onCard.at(0).width() - 360) <= 10);
+
+        // 悬停空白处：首位稳稳落在纯网页视口上
+        const QVector<QRect> onBlank =
+          detector.detectRegionsAt(QPoint(950, 500), false);
+        QVERIFY(!onBlank.isEmpty());
+        QCOMPARE(onBlank.at(0), viewport);
+    }
 };
 
 QTEST_MAIN(TestSmartRegionDetector)

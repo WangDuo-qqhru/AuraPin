@@ -30,8 +30,14 @@ public:
 
     // Engine B (pure visual detection on RGB32/arbitrary QImage, image pixel coordinates)
     static QRect detectVisualRegionAt(const QImage& image, const QPoint& imgPos);
+    static QRect detectContentViewport(const QImage& image,
+                                       const QRect& winImgRect);
     static QRect shrinkRectToContent(const QImage& image, const QRect& imgRect);
     static QRect expandRectToBorder(const QImage& image, const QRect& imgRect);
+
+    // 供单元测试注入模拟桌面窗口与子控件区域
+    void setTestWindowRegions(const QRect& winLogicalRect,
+                              const QVector<QRect>& controlLogicalRects);
 
     qreal devicePixelRatio() const { return m_dpr; }
 
@@ -58,7 +64,9 @@ private:
     void cacheWindowControls(WindowInfo& win,
                              void* cacheReq,
                              void* trueCond,
-                             qint64 deadlineMs);
+                             qint64 deadlineMs,
+                             int maxNodes,
+                             int maxDepth);
 
     QVector<MonitorMapping> m_monitors;
     QVector<WindowInfo> m_windows;
