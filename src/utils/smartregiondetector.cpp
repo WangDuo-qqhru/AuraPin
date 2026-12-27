@@ -116,7 +116,8 @@ bool isSimilarRect(const QRect& a, const QRect& b, int tol = 4)
 
 bool isDistinctSubRegion(const QRect& ctrl, const QRect& winRect)
 {
-    if (ctrl.width() < 20 || ctrl.height() < 16) {
+    // 块级区域门槛：过滤文件管理器 29px 单行列表项、小按钮、文字行等细碎元素
+    if (ctrl.width() < 96 || ctrl.height() < 64) {
         return false;
     }
     const int dL = ctrl.left() - winRect.left();
@@ -130,19 +131,39 @@ bool isDistinctSubRegion(const QRect& ctrl, const QRect& winRect)
 }
 
 #ifdef Q_OS_WIN
-bool isPriorityContainerControlType(CONTROLTYPEID ct)
+bool isBlockContainerControlType(CONTROLTYPEID ct, const QRect& rect)
 {
     switch (ct) {
+        case UIA_WindowControlTypeId:
         case UIA_DocumentControlTypeId:
         case UIA_PaneControlTypeId:
         case UIA_GroupControlTypeId:
-        case UIA_WindowControlTypeId:
-        case UIA_CustomControlTypeId:
-        case UIA_TabControlTypeId:
         case UIA_ListControlTypeId:
         case UIA_TableControlTypeId:
         case UIA_TreeControlTypeId:
+        case UIA_DataGridControlTypeId:
+        case UIA_ToolBarControlTypeId:
+        case UIA_TabControlTypeId:
+        case UIA_CustomControlTypeId:
+        case UIA_CalendarControlTypeId:
+            return true;
         case UIA_EditControlTypeId:
+            // 仅大段多行文本框作为块级区域保留，过滤单行地址栏/搜索框
+            return rect.width() >= 200 && rect.height() >= 100;
+        default:
+            return false;
+    }
+}
+
+bool isLeafContainerStopType(CONTROLTYPEID ct)
+{
+    switch (ct) {
+        case UIA_ListControlTypeId:
+        case UIA_TableControlTypeId:
+        case UIA_TreeControlTypeId:
+        case UIA_DataGridControlTypeId:
+        case UIA_ToolBarControlTypeId:
+        case UIA_TabControlTypeId:
             return true;
         default:
             return false;
@@ -262,7 +283,7 @@ BOOL CALLBACK enumChildWinProc(HWND hwnd, LPARAM lParam)
     if (GetWindowRect(hwnd, &rc)) {
         QRect r(rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top);
         r = r.intersected(ctx->winPhys);
-        if (r.width() >= 12 && r.height() >= 12) {
+        if (r.width() >= 96 && r.height() >= 64) {
             ctx->outRects->append(r);
         }
     }
@@ -494,18 +515,13 @@ void SmartRegionDetector::cacheWindowControls(WindowInfo& win,
                     QRect childPhys(
                       br.left, br.top, br.right - br.left, br.bottom - br.top);
                     QRect clipped = childPhys.intersected(win.physicalRect);
-                    if (!isOff && SUCCEEDED(hrBr) && clipped.width() >= 12 &&
-                        clipped.height() >= 12) {
+                    if (!isOff && SUCCEEDED(hrBr) && clipped.width() >= 96 &&
+                        clipped.height() >= 64 &&
+                        isBlockContainerControlType(ct, clipped)) {
                         win.cachedPhysicalControls.append(clipped);
-                        if (visited + static_cast<int>(queue.size()) < maxNodes) {
-                            const bool priorityContainer =
-                              isPriorityContainerControlType(ct) ||
-                              (clipped.width() >= 120 && clipped.height() >= 80);
-                            if (priorityContainer) {
-                                queue.push_front({ ch, cur.depth + 1 });
-                            } else {
-                                queue.push_back({ ch, cur.depth + 1 });
-                            }
+                        if (!isLeafContainerStopType(ct) &&
+                            visited + static_cast<int>(queue.size()) < maxNodes) {
+                            queue.push_front({ ch, cur.depth + 1 });
                             continue;
                         }
                     }
@@ -592,6 +608,8 @@ void SmartRegionDetector::captureDesktopWindows()
                         BOOL isOff = FALSE;
                         cur->get_CurrentIsOffscreen(&isOff);
                         RECT br{};
+                        CONTROLTYPEID ct = 0;
+                        cur->get_CurrentControlType(&ct);
                         if (!isOff &&
                             SUCCEEDED(cur->get_CurrentBoundingRectangle(&br))) {
                             QRect r(br.left,
@@ -599,7 +617,8 @@ void SmartRegionDetector::captureDesktopWindows()
                                     br.right - br.left,
                                     br.bottom - br.top);
                             r = r.intersected(hitWin->physicalRect);
-                            if (r.width() >= 12 && r.height() >= 12 &&
+                            if (r.width() >= 96 && r.height() >= 64 &&
+                                isBlockContainerControlType(ct, r) &&
                                 isDistinctSubRegion(r, hitWin->physicalRect)) {
                                 bool dup = false;
                                 for (const QRect& existing :
@@ -805,7 +824,6 @@ QVector<QRect> SmartRegionDetector::detectRegionsAt(const QPoint& logicalPos,
                               qRound(m_image.height() / m_dpr));
 
     const WindowInfo* hitWin = nullptr;
-    bool hasSmallStructuredSubControl = false;
 
     if (!forceVisualOnly) {
         // Pure in-memory Z-order lookup: first visible window containing logicalPos
@@ -817,25 +835,18 @@ QVector<QRect> SmartRegionDetector::detectRegionsAt(const QPoint& logicalPos,
         }
 
         if (hitWin) {
-            const qint64 winArea =
-              qint64(hitWin->logicalRect.width()) * hitWin->logicalRect.height();
             candidates.append(hitWin->logicalRect);
             for (const QRect& ctrl : hitWin->cachedLogicalControls) {
                 if (ctrl.contains(logicalPos) &&
                     isDistinctSubRegion(ctrl, hitWin->logicalRect)) {
                     candidates.append(ctrl);
-                    const qint64 ctrlArea = qint64(ctrl.width()) * ctrl.height();
-                    if (ctrlArea * 100 < winArea * 65) {
-                        hasSmallStructuredSubControl = true;
-                    }
                 }
             }
         }
     }
 
-    // 强制视觉模式(Alt)、未命中窗口、或窗口内无小结构化控件时，自动融合局部视觉边框
-    if (forceVisualOnly || candidates.isEmpty() ||
-        (hitWin && !hasSmallStructuredSubControl)) {
+    // 仅在主动按住 Alt (forceVisualOnly) 或桌面无窗口命中时运行视觉射线，消除网页文字行导致的悬停频闪
+    if (forceVisualOnly || candidates.isEmpty()) {
         QPoint imgPt(qRound(logicalPos.x() * m_dpr),
                      qRound(logicalPos.y() * m_dpr));
         QRect visImg = detectVisualRegionAt(m_image, imgPt);
@@ -846,21 +857,7 @@ QVector<QRect> SmartRegionDetector::detectRegionsAt(const QPoint& logicalPos,
                          std::max(1, qRound(visImg.height() / m_dpr)));
             visLog = visLog.intersected(boundsLogical);
             if (visLog.width() >= 16 && visLog.height() >= 16) {
-                bool allowAppend = true;
-                if (hitWin && !forceVisualOnly) {
-                    const qint64 winArea =
-                      qint64(hitWin->logicalRect.width()) *
-                      hitWin->logicalRect.height();
-                    const qint64 visArea =
-                      qint64(visLog.width()) * visLog.height();
-                    if (visArea * 100 >= winArea * 70 ||
-                        !hitWin->logicalRect.contains(visLog)) {
-                        allowAppend = false;
-                    }
-                }
-                if (allowAppend) {
-                    candidates.append(visLog);
-                }
+                candidates.append(visLog);
             }
         }
     }

@@ -3,6 +3,14 @@
 本项目遵循 [语义化版本 (SemVer)](https://semver.org/lang/zh-CN/) 与 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 规范。
 **版本保留策略**：每次功能更新均递增版本号，并在 `release/` 目录与 Git Tag 中完整保留历代历史版本安装包。
 
+## [2.1.3] - 2026-12-27
+
+### 防频闪修复与视觉统一 (Flicker-Free Block Snapping & Light Magnifier)
+- **彻底消除浏览器正文与文件管理器列表的悬停吸附频闪**：
+  - 将 UIA 采集收紧为块级容器白名单（最小 `96×64` 门槛），遇到 `List`/`Table`/`Tree`/`ToolBar`/`Tab` 等容器只记录整个区块不再展开内部单行项，彻底消除文件管理器 `29px` 列表行在行缝间来回跳框导致的整屏爆亮/暗化频闪；
+  - 默认悬停模式下仅使用确定性块级结构区域，停止对已命中窗口自动触发视觉射线（避免正文文字间隙误判成闭合框）；按住 `Alt` 仍可随时触发精细视觉卡片识别。
+- **放大镜信息面板改版为通透浅色液态玻璃**：将 `MagnifierWidget` 底部信息区由深黑底改版为通透浅蓝白玻璃与高对比深色文字，与整体 UI 风格统一。
+
 ## [2.1.2] - 2026-12-27
 
 ### UI 修复与智能吸附再升级 (Dropdown Popup Fix & Enhanced Snapping)

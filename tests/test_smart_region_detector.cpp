@@ -180,19 +180,59 @@ private slots:
         const QRect viewport(0, 80, 1200, 720);
         detector.setTestWindowRegions(fullWin, { viewport });
 
-        // 悬停卡片内（未按 Alt）：自动吸附 360x200 卡片
-        const QVector<QRect> onCard =
+        // 默认悬停模式（forceVisualOnly = false）：稳稳锁定在纯网页视口，不因正文或内部自绘引发频闪
+        const QVector<QRect> hoverStable =
           detector.detectRegionsAt(QPoint(460, 310), false);
-        QVERIFY(onCard.size() >= 2);
-        QVERIFY(std::abs(onCard.at(0).left() - 300) <= 6);
-        QVERIFY(std::abs(onCard.at(0).top() - 220) <= 6);
-        QVERIFY(std::abs(onCard.at(0).width() - 360) <= 10);
+        QVERIFY(!hoverStable.isEmpty());
+        QCOMPARE(hoverStable.at(0), viewport);
+
+        // 按住 Alt 主动触发视觉射线（forceVisualOnly = true）：精准吸附 360x200 卡片
+        const QVector<QRect> onCardAlt =
+          detector.detectRegionsAt(QPoint(460, 310), true);
+        QVERIFY(!onCardAlt.isEmpty());
+        QVERIFY(std::abs(onCardAlt.at(0).left() - 300) <= 6);
+        QVERIFY(std::abs(onCardAlt.at(0).top() - 220) <= 6);
+        QVERIFY(std::abs(onCardAlt.at(0).width() - 360) <= 10);
 
         // 悬停空白处：首位稳稳落在纯网页视口上
         const QVector<QRect> onBlank =
           detector.detectRegionsAt(QPoint(950, 500), false);
         QVERIFY(!onBlank.isEmpty());
         QCOMPARE(onBlank.at(0), viewport);
+    }
+
+    void testSmallListItemRowsFilteredOut()
+    {
+        QImage img(2400, 1440, QImage::Format_RGB32);
+        img.fill(Qt::white);
+
+        SmartRegionDetector detector;
+        detector.setScreenshotImage(img, 1.0, QPoint(0, 0));
+
+        const QRect fullWin(0, 0, 2400, 1440);
+        const QRect fileListPane(120, 60, 2276, 1379);
+        const QRect row1(124, 100, 1027, 29);
+        const QRect row2(124, 131, 1027, 29);
+        const QRect smallBtn(20, 16, 60, 28);
+        detector.setTestWindowRegions(
+          fullWin, { fileListPane, row1, row2, smallBtn });
+
+        // 光标落在 29px 文件行内以及两行之间的 2px 缝隙：首位应始终稳定锁定为整个文件列表区
+        const QVector<QRect> onRow =
+          detector.detectRegionsAt(QPoint(400, 114), false);
+        QVERIFY(!onRow.isEmpty());
+        QCOMPARE(onRow.at(0), fileListPane);
+
+        const QVector<QRect> onGap =
+          detector.detectRegionsAt(QPoint(400, 130), false);
+        QVERIFY(!onGap.isEmpty());
+        QCOMPARE(onGap.at(0), fileListPane);
+
+        // 光标落在 60x28 小按钮上：应回退整窗，不抖动吸附细碎小按钮
+        const QVector<QRect> onBtn =
+          detector.detectRegionsAt(QPoint(40, 28), false);
+        QVERIFY(!onBtn.isEmpty());
+        QCOMPARE(onBtn.at(0), fullWin);
     }
 
     void testDetectLightGrayGithubStyleInputBox()

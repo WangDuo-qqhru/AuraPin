@@ -204,7 +204,7 @@ void MagnifierWidget::drawModernCard(QPainter& painter,
 
     // Subtle card shadow
     painter.setPen(Qt::NoPen);
-    painter.setBrush(QColor(0, 0, 0, 70));
+    painter.setBrush(QColor(15, 35, 70, 46));
     painter.drawRoundedRect(cardRect.adjusted(-1, 1, 2, 3), 7, 7);
 
     QPainterPath clipPath;
@@ -268,12 +268,12 @@ void MagnifierWidget::drawModernCard(QPainter& painter,
     painter.setPen(QPen(Qt::white, 1));
     painter.drawRect(cx0 + 1, cy0 + 1, kCellSize - 3, kCellSize - 3);
 
-    // 2. Dark obsidian cyber-glass info panel
+    // 2. 通透浅色液态玻璃信息面板
     QLinearGradient infoGrad(infoRect.topLeft(), infoRect.bottomLeft());
-    infoGrad.setColorAt(0.0, QColor(11, 17, 32, 232));
-    infoGrad.setColorAt(1.0, QColor(6, 10, 20, 245));
+    infoGrad.setColorAt(0.0, QColor(250, 253, 255, 242));
+    infoGrad.setColorAt(1.0, QColor(235, 244, 255, 246));
     painter.fillRect(infoRect, infoGrad);
-    painter.setPen(QColor(magPal.accent.red(), magPal.accent.green(), magPal.accent.blue(), 110));
+    painter.setPen(QColor(15, 45, 95, 32));
     painter.drawLine(infoRect.topLeft(), infoRect.topRight());
 
     QFont infoFont = painter.font();
@@ -286,7 +286,7 @@ void MagnifierWidget::drawModernCard(QPainter& painter,
       (m_relativeCoords && m_hasSelection)
         ? QString("(%1 , %2) [相对]").arg(dispCoord.x()).arg(dispCoord.y())
         : QString("(%1 , %2)").arg(dispCoord.x()).arg(dispCoord.y());
-    painter.setPen(QColor(235, 240, 248));
+    painter.setPen(magPal.textPrimary);
     painter.drawText(QRect(cardX + 6, infoRect.top() + 6, kCardWidth - 12, 18),
                      Qt::AlignCenter,
                      coordText);
@@ -300,10 +300,10 @@ void MagnifierWidget::drawModernCard(QPainter& painter,
     const int rowX = cardX + std::max(6, (kCardWidth - totalW) / 2);
     const int rowY = infoRect.top() + 26;
 
-    painter.setPen(QPen(Qt::white, 1));
+    painter.setPen(QPen(QColor(15, 45, 95, 90), 1));
     painter.setBrush(pixelColor);
     painter.drawRect(rowX, rowY + 3, swatchSize, swatchSize);
-    painter.setPen(QColor(245, 247, 250));
+    painter.setPen(magPal.textPrimary);
     painter.drawText(QRect(rowX + swatchSize + 6, rowY, textW + 4, 18),
                      Qt::AlignLeft | Qt::AlignVCenter,
                      colorText);
@@ -312,7 +312,7 @@ void MagnifierWidget::drawModernCard(QPainter& painter,
     QFont hintFont = infoFont;
     hintFont.setPointSizeF(7.8);
     painter.setFont(hintFont);
-    painter.setPen(QColor(185, 192, 204));
+    painter.setPen(magPal.textSecondary);
     int hy = infoRect.top() + 48;
     for (const QString& h : m_shortcutHints) {
         painter.drawText(QRect(cardX + 6, hy, kCardWidth - 12, 16),
@@ -321,13 +321,13 @@ void MagnifierWidget::drawModernCard(QPainter& painter,
         hy += 16;
     }
 
-    // Outer specular glass rim
+    // Outer specular liquid glass rim
     painter.setClipping(false);
     painter.setRenderHint(QPainter::Antialiasing, true);
     QLinearGradient rimGrad(cardRect.topLeft(), cardRect.bottomLeft());
-    rimGrad.setColorAt(0.0, QColor(255, 255, 255, 210));
-    rimGrad.setColorAt(0.5, QColor(255, 255, 255, 95));
-    rimGrad.setColorAt(1.0, QColor(255, 255, 255, 45));
+    rimGrad.setColorAt(0.0, QColor(255, 255, 255, 235));
+    rimGrad.setColorAt(0.5, QColor(125, 185, 255, 110));
+    rimGrad.setColorAt(1.0, QColor(15, 45, 95, 45));
     painter.setPen(QPen(QBrush(rimGrad), 1));
     painter.setBrush(Qt::NoBrush);
     painter.drawRoundedRect(QRectF(cardRect).adjusted(0.5, 0.5, -0.5, -0.5), 7, 7);

@@ -166,6 +166,7 @@ AuraPin/
 
 | 版本 | 发布日期 | 核心变更摘要 | 安装包产物 |
 | --- | --- | --- | --- |
+| **v2.1.3** | 2026-12-27 | **防频闪块级吸附与浅色放大镜**：收紧 UIA 为块级容器白名单（过滤 `29px` 单行列表项），默认悬停停用自动正文视觉射线彻底消除频闪；放大镜信息区改版为通透浅色液态玻璃 | `release/AuraPin-Setup-2.1.3.exe` |
 | **v2.1.2** | 2026-12-27 | **UI 修复与吸附再升级**：彻底修复 Windows 深色模式下下拉选项黑底黑字问题；新增 2K/4K 浅灰细边卡片视觉吸附、顶栏/侧栏分块视口与光标 `ElementFromPoint` 深层控件穿透 | `release/AuraPin-Setup-2.1.2.exe` |
 | **v2.1.1** | 2026-12-27 | **智能吸附引擎升级**：支持浏览器/软件纯内容视口（扣掉顶栏/地址栏）精准吸附、UIA 容器优先级队列深层采集、以及无结构化控件时自动融合局部视觉卡片 | `release/AuraPin-Setup-2.1.1.exe` |
 | **v2.1.0** | 2026-12-27 | **原生录屏重构与极致瘦身**：Windows 原生 Media Foundation (H.264) + 内置 GIF89a 编码器替换 FFmpeg；主题精简为唯一「通透液态玻璃」；清理旧配置死代码与无用渲染 DLL，OCR 默认内置 PP-OCRv4 中英模型 | `release/AuraPin-Setup-2.1.0.exe` |
@@ -204,7 +205,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\run-tests.ps1
 powershell -ExecutionPolicy Bypass -File .\scripts\build-installer.ps1 -Reconfigure
 
 # 3. 升级版本号并发版（自动更新 VERSION、跑单测、重打包、汇总 SHA256SUMS.txt，可选提交与打 Tag）
-powershell -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Version 2.1.2 -Commit -Tag
+powershell -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Version 2.1.3 -Commit -Tag
 
 # 4. 调试或重看首次启动引导向导
 .\dist\AuraPin.exe --welcome
