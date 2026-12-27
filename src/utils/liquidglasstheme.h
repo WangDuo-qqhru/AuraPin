@@ -17,15 +17,15 @@ namespace LiquidGlass {
 
 enum class ThemeMode
 {
-    LiquidDark = 0,    // 默认：深邃液态玻璃（低不透烟熏蓝黑 + 高折射镜面弧光）
-    LiquidLight = 1,   // 通透液态玻璃（晶透冷白玻璃 + 冰蓝微色散光边）
-    CyberNeon = 2,     // 霓虹赛博 HUD
-    QuantumIndigo = 3, // 量子深空 HUD
+    LiquidLight = 1, // 唯一默认主题：通透液态玻璃（晶透冷白玻璃 + 冰蓝微色散光边）
 
-    // Backward-compatible aliases
+    // 兼容旧配置的别名，全部统一映射为通透液态玻璃
+    LiquidDark = LiquidLight,
+    CyberNeon = LiquidLight,
+    QuantumIndigo = LiquidLight,
     HoloFrost = LiquidLight,
-    Auto = LiquidDark,
-    Dark = LiquidDark,
+    Auto = LiquidLight,
+    Dark = LiquidLight,
     Light = LiquidLight
 };
 

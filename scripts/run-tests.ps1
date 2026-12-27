@@ -208,24 +208,23 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $recExe = Join-Path $TestBuildDir 'test_screen_recorder.exe'
 $recArgs = @(
     '/nologo', '/EHsc', '/std:c++20', '/Zc:__cplusplus', '/permissive-', '/O2', '/MD', '/utf-8',
-    '/DQT_WIDGETS_LIB',
+    '/DQT_GUI_LIB',
     "/I$RepoRoot\src",
     "/I$TestBuildDir",
     "/I$QtPrefix\include",
     "/I$QtPrefix\include\QtCore",
     "/I$QtPrefix\include\QtGui",
-    "/I$QtPrefix\include\QtWidgets",
     "/I$QtPrefix\include\QtTest",
     (Join-Path $RepoRoot 'tests\test_screen_recorder.cpp'),
     (Join-Path $RepoRoot 'src\recording\screenrecorder.cpp'),
-    (Join-Path $RepoRoot 'src\utils\liquidglasstheme.cpp'),
+    (Join-Path $RepoRoot 'src\recording\nativegifencoder.cpp'),
     (Join-Path $TestBuildDir 'moc_screenrecorder.cpp'),
     "/Fe:$recExe",
     "/Fo:$TestBuildDir\\",
     '/link',
     "/LIBPATH:$QtPrefix\lib",
-    'Qt6Core.lib', 'Qt6Gui.lib', 'Qt6Widgets.lib', 'Qt6Test.lib',
-    'user32.lib', 'dwmapi.lib'
+    'Qt6Core.lib', 'Qt6Gui.lib', 'Qt6Test.lib',
+    'mfplat.lib', 'mfreadwrite.lib', 'mfuuid.lib', 'ole32.lib', 'user32.lib', 'gdi32.lib'
 )
 & cl.exe @recArgs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

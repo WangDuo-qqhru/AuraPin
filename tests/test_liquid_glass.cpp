@@ -19,7 +19,7 @@ private slots:
         src.fill(Qt::white);
         src.setDevicePixelRatio(1.5);
         QPainter p(&src);
-        p.fillRect(0, 0, 120, 120, QColor(0, 240, 255));
+        p.fillRect(0, 0, 120, 120, QColor(0, 122, 255));
         p.end();
 
         const QPixmap blurred = LiquidGlass::createBlurredBackdrop(src, 6);
@@ -29,65 +29,39 @@ private slots:
         QCOMPARE(blurred.devicePixelRatio(), 1.5);
     }
 
-    void testCyberThemesAndChamferedPath()
+    void testSingleLiquidLightPalette()
     {
-        const auto liqDark =
-          LiquidGlass::paletteForTheme(LiquidGlass::ThemeMode::LiquidDark);
         const auto liqLight =
           LiquidGlass::paletteForTheme(LiquidGlass::ThemeMode::LiquidLight);
-        const auto cyber =
+        const auto compatDark =
+          LiquidGlass::paletteForTheme(LiquidGlass::ThemeMode::LiquidDark);
+        const auto compatCyber =
           LiquidGlass::paletteForTheme(LiquidGlass::ThemeMode::CyberNeon);
-        const auto quantum =
+        const auto compatQuantum =
           LiquidGlass::paletteForTheme(LiquidGlass::ThemeMode::QuantumIndigo);
-        const auto holo =
-          LiquidGlass::paletteForTheme(LiquidGlass::ThemeMode::HoloFrost);
 
-        QVERIFY(liqDark.isLiquid);
-        QVERIFY(liqDark.dark);
         QVERIFY(liqLight.isLiquid);
         QVERIFY(!liqLight.dark);
-        QVERIFY(!cyber.isLiquid);
-        QVERIFY(!quantum.isLiquid);
-        QVERIFY(liqDark.canvasTint.alpha() < cyber.canvasTint.alpha());
-        QCOMPARE(liqLight.canvasTint, holo.canvasTint);
+        QCOMPARE(liqLight.accent, QColor(0x00, 0x7A, 0xFF));
+        QCOMPARE(compatDark.canvasTint, liqLight.canvasTint);
+        QCOMPARE(compatCyber.accent, liqLight.accent);
+        QCOMPARE(compatQuantum.textPrimary, liqLight.textPrimary);
 
-        QVERIFY(cyber.dark);
-        QVERIFY(quantum.dark);
-        QVERIFY(!holo.dark);
-        QCOMPARE(cyber.accent, QColor(0x00, 0xF0, 0xFF));
-        QCOMPARE(cyber.accentSecondary, QColor(0xB0, 0x26, 0xFF));
-        QVERIFY(cyber.canvasTint.alpha() > 0 && cyber.canvasTint.alpha() < 200);
-        QVERIFY(quantum.accent != cyber.accent);
-        QVERIFY(holo.textPrimary != cyber.textPrimary);
-
-        const QPainterPath path =
-          LiquidGlass::chamferedRectPath(QRectF(0, 0, 200, 100), 10.0);
-        QVERIFY(!path.isEmpty());
-        QVERIFY(path.contains(QPointF(100, 50)));
-        // Chamfered top-right corner clips out (199, 1)
-        QVERIFY(!path.contains(QPointF(199, 1)));
-
-        const QString menuQss = LiquidGlass::menuStyleSheet(cyber);
+        const QString menuQss = LiquidGlass::menuStyleSheet(liqLight);
         QVERIFY(menuQss.contains(QStringLiteral("QMenu::item:selected")));
     }
 
-    void testThemeCacheAndSwitch()
+    void testThemeAlwaysLiquidLight()
     {
-        const auto orig = LiquidGlass::currentThemeMode();
-
         LiquidGlass::setThemeMode(LiquidGlass::ThemeMode::CyberNeon);
-        QCOMPARE(LiquidGlass::currentThemeMode(), LiquidGlass::ThemeMode::CyberNeon);
-        QCOMPARE(LiquidGlass::currentPalette().accent, QColor(0x00, 0xF0, 0xFF));
-
-        LiquidGlass::invalidateThemeCache();
-        QCOMPARE(LiquidGlass::currentThemeMode(), LiquidGlass::ThemeMode::CyberNeon);
-
-        LiquidGlass::setThemeMode(LiquidGlass::ThemeMode::LiquidLight);
-        QCOMPARE(LiquidGlass::currentThemeMode(), LiquidGlass::ThemeMode::LiquidLight);
+        QCOMPARE(LiquidGlass::currentThemeMode(),
+                 LiquidGlass::ThemeMode::LiquidLight);
         QVERIFY(!LiquidGlass::isDarkTheme());
 
-        LiquidGlass::setThemeMode(orig);
-        QCOMPARE(LiquidGlass::currentThemeMode(), orig);
+        LiquidGlass::invalidateThemeCache();
+        QCOMPARE(LiquidGlass::currentThemeMode(),
+                 LiquidGlass::ThemeMode::LiquidLight);
+        QCOMPARE(LiquidGlass::currentPalette().accent, QColor(0x00, 0x7A, 0xFF));
     }
 };
 

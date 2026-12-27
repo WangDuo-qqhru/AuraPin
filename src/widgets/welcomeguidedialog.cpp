@@ -115,89 +115,6 @@ protected:
     }
 };
 
-class GuideThemeCardButton : public QPushButton
-{
-public:
-    GuideThemeCardButton(const QString& title,
-                         const QString& sub,
-                         const QColor& bgTop,
-                         const QColor& bgBottom,
-                         const QColor& accent,
-                         QWidget* parent = nullptr)
-      : QPushButton(parent)
-      , m_title(title)
-      , m_sub(sub)
-      , m_bgTop(bgTop)
-      , m_bgBottom(bgBottom)
-      , m_accent(accent)
-    {
-        setCheckable(true);
-        setCursor(Qt::PointingHandCursor);
-        setFixedHeight(84);
-    }
-
-protected:
-    void paintEvent(QPaintEvent*) override
-    {
-        QPainter p(this);
-        if (!p.isActive()) {
-            return;
-        }
-        p.setRenderHint(QPainter::Antialiasing, true);
-        const auto pal = LiquidGlass::currentPalette();
-        const QRectF r = QRectF(rect()).adjusted(1.5, 1.5, -1.5, -1.5);
-        const bool sel = isChecked();
-
-        QPainterPath path;
-        path.addRoundedRect(r, 12.0, 12.0);
-        QLinearGradient bg(r.topLeft(), r.bottomRight());
-        bg.setColorAt(0.0, m_bgTop);
-        bg.setColorAt(1.0, m_bgBottom);
-        p.fillPath(path, bg);
-
-        // Specular arc
-        p.save();
-        p.setClipPath(path);
-        QLinearGradient sheen(r.left(), r.top(), r.right(), r.top() + 22.0);
-        sheen.setColorAt(0.0, QColor(255, 255, 255, 58));
-        sheen.setColorAt(1.0, QColor(255, 255, 255, 0));
-        p.fillRect(QRectF(r.left(), r.top(), r.width(), 22.0), sheen);
-        p.restore();
-
-        // Accent preview dots
-        p.setPen(Qt::NoPen);
-        p.setBrush(m_accent);
-        p.drawEllipse(QRectF(r.right() - 22.0, r.top() + 12.0, 10.0, 10.0));
-
-        const bool cardDark = m_bgTop.lightness() < 135;
-        QFont tf(QStringLiteral("Microsoft YaHei UI"), 10, QFont::Bold);
-        p.setFont(tf);
-        p.setPen(cardDark ? QColor(242, 248, 255) : QColor(20, 34, 58));
-        p.drawText(QRectF(r.left() + 14.0, r.top() + 14.0, r.width() - 44.0, 22.0),
-                   Qt::AlignLeft | Qt::AlignVCenter,
-                   m_title);
-
-        QFont sf(QStringLiteral("Microsoft YaHei UI"), 8);
-        p.setFont(sf);
-        p.setPen(cardDark ? QColor(186, 206, 232) : QColor(78, 98, 128));
-        p.drawText(QRectF(r.left() + 14.0, r.top() + 40.0, r.width() - 26.0, 30.0),
-                   Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap,
-                   m_sub);
-
-        p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(sel ? pal.accent : (underMouse() ? pal.accentHover : pal.cardBorder),
-                      sel ? 2.2 : 1.0));
-        p.drawPath(path);
-    }
-
-private:
-    QString m_title;
-    QString m_sub;
-    QColor m_bgTop;
-    QColor m_bgBottom;
-    QColor m_accent;
-};
-
 /**
  * @brief 矢量自绘引导演示画布（Step 1 智能吸附示意 / Step 4 托盘位置示意）
  */
@@ -775,76 +692,14 @@ QWidget* WelcomeGuideDialog::buildStep3CustomizePage()
     lay->setSpacing(12);
 
     auto* topRow = new QHBoxLayout();
-    auto* tag = new QLabel(QStringLiteral("STEP 03 // 视觉主题与系统集成"), page);
+    auto* tag = new QLabel(QStringLiteral("STEP 03 // 系统集成与快捷选项"), page);
     tag->setProperty("accentBadge", true);
-    auto* h1 = new QLabel(QStringLiteral("挑选液态玻璃风格，并按需配置常用系统选项"), page);
+    auto* h1 = new QLabel(QStringLiteral("通透液态玻璃已默认启用，按需配置常用系统选项"), page);
     h1->setProperty("heroSubTitle", true);
     topRow->addWidget(tag);
     topRow->addSpacing(8);
     topRow->addWidget(h1, 1);
     lay->addLayout(topRow);
-
-    // 主题预览卡片
-    auto* themeCard = new GuideGlassCard(page);
-    m_cards.append(themeCard);
-    auto* tLay = new QVBoxLayout(themeCard);
-    tLay->setContentsMargins(14, 12, 14, 12);
-    tLay->setSpacing(8);
-
-    auto* tTitle = new QLabel(QStringLiteral("实时预览切换 4 套内置外观主题"), themeCard);
-    tTitle->setProperty("cardTitle", true);
-    tLay->addWidget(tTitle);
-
-    auto* themeGrid = new QGridLayout();
-    themeGrid->setSpacing(10);
-
-    m_themeLiquidDarkBtn = new GuideThemeCardButton(
-      QStringLiteral("深邃液态玻璃（推荐）"),
-      QStringLiteral("烟熏暗玻 + 晶体边缘折射高光"),
-      QColor(18, 28, 48, 240),
-      QColor(10, 16, 30, 248),
-      QColor(56, 189, 248),
-      themeCard);
-    m_themeLiquidLightBtn = new GuideThemeCardButton(
-      QStringLiteral("通透液态玻璃"),
-      QStringLiteral("晶莹冷白磨砂 + 冰蓝流光边"),
-      QColor(246, 250, 255, 245),
-      QColor(225, 236, 252, 248),
-      QColor(0, 122, 255),
-      themeCard);
-    m_themeCyberBtn = new GuideThemeCardButton(
-      QStringLiteral("霓虹赛博 HUD"),
-      QStringLiteral("极夜底色 + 青紫双相能量描边"),
-      QColor(10, 14, 34, 245),
-      QColor(20, 10, 42, 248),
-      QColor(0, 240, 255),
-      themeCard);
-    m_themeQuantumBtn = new GuideThemeCardButton(
-      QStringLiteral("量子深空 HUD"),
-      QStringLiteral("深空蓝紫玻璃 + 星云琥珀徽标"),
-      QColor(18, 20, 46, 245),
-      QColor(28, 18, 52, 248),
-      QColor(140, 130, 255),
-      themeCard);
-
-    auto bindThemeBtn = [this](QPushButton* btn, LiquidGlass::ThemeMode mode) {
-        connect(btn, &QPushButton::clicked, this, [this, mode]() {
-            LiquidGlass::setThemeMode(mode);
-            applyTheme();
-            refreshDynamicLabels();
-        });
-    };
-    bindThemeBtn(m_themeLiquidDarkBtn, LiquidGlass::ThemeMode::LiquidDark);
-    bindThemeBtn(m_themeLiquidLightBtn, LiquidGlass::ThemeMode::LiquidLight);
-    bindThemeBtn(m_themeCyberBtn, LiquidGlass::ThemeMode::CyberNeon);
-    bindThemeBtn(m_themeQuantumBtn, LiquidGlass::ThemeMode::QuantumIndigo);
-
-    themeGrid->addWidget(m_themeLiquidDarkBtn, 0, 0);
-    themeGrid->addWidget(m_themeLiquidLightBtn, 0, 1);
-    themeGrid->addWidget(m_themeCyberBtn, 1, 0);
-    themeGrid->addWidget(m_themeQuantumBtn, 1, 1);
-    tLay->addLayout(themeGrid);
-    lay->addWidget(themeCard);
 
     // 快捷系统开关卡片
     auto* sysCard = new GuideGlassCard(page);
@@ -1031,19 +886,6 @@ void WelcomeGuideDialog::syncAutostartChecks(bool checked)
 void WelcomeGuideDialog::refreshDynamicLabels()
 {
     m_loading = true;
-    const auto theme = LiquidGlass::currentThemeMode();
-    if (m_themeLiquidDarkBtn) {
-        m_themeLiquidDarkBtn->setChecked(theme == LiquidGlass::ThemeMode::LiquidDark);
-    }
-    if (m_themeLiquidLightBtn) {
-        m_themeLiquidLightBtn->setChecked(theme == LiquidGlass::ThemeMode::LiquidLight);
-    }
-    if (m_themeCyberBtn) {
-        m_themeCyberBtn->setChecked(theme == LiquidGlass::ThemeMode::CyberNeon);
-    }
-    if (m_themeQuantumBtn) {
-        m_themeQuantumBtn->setChecked(theme == LiquidGlass::ThemeMode::QuantumIndigo);
-    }
 
     const bool autoStart = ConfigHandler().startupLaunch();
     if (m_footerAutostartCheck) {

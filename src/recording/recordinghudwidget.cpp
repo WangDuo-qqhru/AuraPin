@@ -193,7 +193,6 @@ RecordingHudWidget::RecordingHudWidget(const QRect& logicalRect,
     setAttribute(Qt::WA_TranslucentBackground);
     setAttribute(Qt::WA_DeleteOnClose);
 
-    m_ffmpegPath = ScreenRecorder::resolveFfmpegPath();
     m_frameOverlay = new RecordingInternal::RecordingFrameOverlay(m_logicalRect);
 
     loadPreferences();
@@ -405,8 +404,8 @@ void RecordingHudWidget::setupUi()
         "QPushButton:hover { background-color: %2; }")
         .arg(pal.accent.name(), pal.accentHover.name()));
 
-    if (m_ffmpegPath.isEmpty()) {
-        setUiPhase(UiPhase::Error, QStringLiteral("未检测到 ffmpeg.exe 引擎"));
+    if (!ScreenRecorder::isNativeRecordingSupported()) {
+        setUiPhase(UiPhase::Error, QStringLiteral("当前平台暂不支持原生录屏"));
         m_startBtn->setEnabled(false);
     } else {
         setUiPhase(UiPhase::Ready);
@@ -555,8 +554,8 @@ void RecordingHudWidget::onFpsChanged(int index)
 
 void RecordingHudWidget::onStartClicked()
 {
-    if (m_ffmpegPath.isEmpty()) {
-        setUiPhase(UiPhase::Error, QStringLiteral("缺少 ffmpeg.exe"));
+    if (!ScreenRecorder::isNativeRecordingSupported()) {
+        setUiPhase(UiPhase::Error, QStringLiteral("当前平台暂不支持原生录屏"));
         return;
     }
     m_autoCloseTimer.stop();
@@ -574,7 +573,6 @@ void RecordingHudWidget::onStartClicked()
     opt.format = m_format;
     opt.fps = m_fps;
     opt.drawMouse = m_drawMouse;
-    opt.ffmpegPath = m_ffmpegPath;
     opt.outputPath = ScreenRecorder::generateDefaultOutputPath(m_format, saveDir);
 
     QString err;

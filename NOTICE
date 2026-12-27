@@ -9,8 +9,8 @@ Flameshot (https://github.com/flameshot-org/flameshot):
 AuraPin is NOT an official release of Flameshot and is not affiliated with or
 endorsed by the upstream Flameshot project. All custom branding, icons, Liquid
 Glass UI modules, Smart Region Detection, multi-type Pins, local RapidOCR
-integration, Long Capture, local FFmpeg Recording, Beautify Export, and
-low-memory daemon optimizations were modified or added in 2026.
+integration, Long Capture, native Windows Media Foundation / GIF89a Recording,
+Beautify Export, and low-memory daemon optimizations were modified or added in 2026.
 
 License Notice:
   This program is free software: you can redistribute it and/or modify it under
@@ -23,5 +23,7 @@ Third-Party Components:
   include third-party libraries and runtime tools under compatible open-source
   licenses (Qt 6 under LGPL-3.0/GPL-3.0, KDSingleApplication under MIT,
   Qt-Color-Widgets under LGPL-3.0-or-later, RapidOCR-json / PP-OCRv4 under
-  Apache-2.0, FFmpeg GPLv3 build, and NSIS under zlib/libpng). See
-  `THIRD_PARTY_LICENSES.md` for full attributions and upstream source links.
+  Apache-2.0, and NSIS under zlib/libpng). Screen recording uses native Windows
+  Media Foundation and a built-in GIF89a encoder with no external video binary
+  bundled. See `THIRD_PARTY_LICENSES.md` for full attributions and upstream
+  source links.

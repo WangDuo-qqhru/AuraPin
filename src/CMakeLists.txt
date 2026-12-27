@@ -120,49 +120,8 @@ add_subdirectory(beautify)
 
 
 set(FLAMESHOT_TS_FILES
-      ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_bg.ts
-      ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_ca.ts
-      ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_cs.ts
-      ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_da.ts
-      ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_de_DE.ts
-      ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_el.ts
       ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_en.ts
-      ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_es.ts
-      ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_et.ts
-      ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_eu.ts
-      ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_fa.ts
-      ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_fi.ts
-      ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_fr.ts
-      ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_ga.ts
-      ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_gl.ts
-      ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_grc.ts
-      ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_he.ts
-      ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_hu.ts
-      ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_id.ts
-      ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_it_IT.ts
-      ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_ja.ts
-      ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_ka.ts
-      ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_ko.ts
-      ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_nb_NO.ts
-      ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_nl_NL.ts
-      ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_nl.ts
-      ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_pt.ts
-      ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_pl.ts
-      ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_pt_BR.ts
-      ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_ro.ts
-      ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_ru.ts
-      ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_sk.ts
-      ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_sr_SP.ts
-      ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_sv_SE.ts
-      ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_sw.ts
-      ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_ta.ts
-      ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_th.ts
-      ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_tr.ts
-      ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_uk.ts
-      ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_vi.ts
       ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_zh_CN.ts
-      ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_zh_HK.ts
-      ${CMAKE_SOURCE_DIR}/data/translations/Internationalization_zh_TW.ts
          )
 
 if (GENERATE_TS)
@@ -279,6 +238,9 @@ if (WIN32)
             psapi
             user32
             gdi32
+            mfplat
+            mfreadwrite
+            mfuuid
     )
 endif ()
 
@@ -440,7 +402,7 @@ if (WIN32)
                 COMMAND ${CMAKE_COMMAND} -E remove_directory ${CMAKE_BINARY_DIR}/windeployqt_stuff
                 COMMAND
                 ${WINDEPLOYQT_EXE} ${BINARIES_TYPE} --no-translations --compiler-runtime --no-system-d3d-compiler
-                --no-quick-import --dir ${CMAKE_BINARY_DIR}/windeployqt_stuff $<TARGET_FILE:flameshot>
+                --no-opengl-sw --no-quick-import --dir ${CMAKE_BINARY_DIR}/windeployqt_stuff $<TARGET_FILE:flameshot>
                 # copy translations manually QM_FILES
                 COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/windeployqt_stuff/translations
                 COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_BINARY_DIR}/src/translations

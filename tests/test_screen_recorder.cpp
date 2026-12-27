@@ -2,7 +2,12 @@
 
 #include "recording/screenrecorder.h"
 
+#include <QByteArray>
 #include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QImageReader>
+#include <QTemporaryDir>
 #include <QtTest>
 
 class TestScreenRecorder : public QObject
@@ -18,43 +23,54 @@ private slots:
         QCOMPARE(r2, QRect(10, 20, 2, 2));
     }
 
-    void testBuildMp4Args()
+    void testNativeMp4Encoding()
     {
-        RecordingOptions opt;
-        opt.physicalRect = QRect(100, 200, 641, 363);
-        opt.format = RecordingFormat::Mp4;
-        opt.fps = 30;
-        opt.drawMouse = true;
+        QVERIFY(ScreenRecorder::isNativeRecordingSupported());
 
-        const QString out = QDir::tempPath() + QStringLiteral("/test_out.mp4");
-        const QStringList args = ScreenRecorder::buildCaptureArgs(opt, out);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString mp4Path = dir.filePath(QStringLiteral("native_test.mp4"));
 
-        QVERIFY(args.contains(QStringLiteral("gdigrab")));
-        QVERIFY(args.contains(QStringLiteral("-offset_x")));
-        QVERIFY(args.contains(QStringLiteral("100")));
-        QVERIFY(args.contains(QStringLiteral("-offset_y")));
-        QVERIFY(args.contains(QStringLiteral("200")));
-        QVERIFY(args.contains(QStringLiteral("640x362")));
-        QVERIFY(args.contains(QStringLiteral("libx264")));
-        QVERIFY(args.contains(QStringLiteral("yuv420p")));
-        QVERIFY(args.contains(QStringLiteral("+faststart")));
-        QCOMPARE(args.last(), out);
+        QString err;
+        const bool ok = ScreenRecorder::encodeSyntheticFramesToMp4(
+          mp4Path, QSize(160, 120), 15, 6, &err);
+        QVERIFY2(ok, qPrintable(err));
+
+        QFile f(mp4Path);
+        QVERIFY(f.exists());
+        QVERIFY(f.size() > 1024);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QByteArray head = f.read(32);
+        QVERIFY(head.contains("ftyp"));
     }
 
-    void testBuildGifConvertArgs()
+    void testNativeGifEncoding()
     {
-        const QString inMp4 = QDir::tempPath() + QStringLiteral("/cap.gif.tmp.mp4");
-        const QString outGif = QDir::tempPath() + QStringLiteral("/cap.gif");
-        const QStringList args =
-          ScreenRecorder::buildGifConvertArgs(inMp4, outGif, 15);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString gifPath = dir.filePath(QStringLiteral("native_test.gif"));
 
-        QVERIFY(args.contains(inMp4));
-        const QString vfArg = args.join(QLatin1Char(' '));
-        QVERIFY(vfArg.contains(QStringLiteral("fps=15")));
-        QVERIFY(vfArg.contains(QStringLiteral("palettegen")));
-        QVERIFY(vfArg.contains(QStringLiteral("paletteuse")));
-        QVERIFY(args.contains(QStringLiteral("-loop")));
-        QCOMPARE(args.last(), outGif);
+        QString err;
+        const bool ok = ScreenRecorder::encodeSyntheticFramesToGif(
+          gifPath, QSize(96, 64), 10, 4, &err);
+        QVERIFY2(ok, qPrintable(err));
+
+        QFile f(gifPath);
+        QVERIFY(f.exists());
+        QVERIFY(f.size() > 200);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QByteArray raw = f.readAll();
+        QVERIFY(raw.startsWith("GIF89a"));
+        QCOMPARE(static_cast<unsigned char>(raw.at(raw.size() - 1)),
+                 static_cast<unsigned char>(0x3B));
+        f.close();
+
+        QImageReader reader(gifPath, "gif");
+        QVERIFY(reader.canRead());
+        QCOMPARE(reader.imageCount(), 4);
+        const QImage first = reader.read();
+        QVERIFY(!first.isNull());
+        QCOMPARE(first.size(), QSize(96, 64));
     }
 };
 

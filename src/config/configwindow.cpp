@@ -308,108 +308,6 @@ protected:
     }
 };
 
-class CyberThemeCard : public QPushButton
-{
-public:
-    CyberThemeCard(LiquidGlass::ThemeMode mode,
-                   const QString& title,
-                   const QString& tag,
-                   QWidget* parent = nullptr)
-      : QPushButton(parent)
-      , m_mode(mode)
-      , m_title(title)
-      , m_tag(tag)
-    {
-        setCheckable(true);
-        setCursor(Qt::PointingHandCursor);
-        setFixedHeight(74);
-    }
-
-protected:
-    void paintEvent(QPaintEvent*) override
-    {
-        QPainter p(this);
-        if (!p.isActive()) {
-            return;
-        }
-        p.setRenderHint(QPainter::Antialiasing, true);
-
-        const auto activePal = LiquidGlass::currentPalette();
-        const auto cardPal = LiquidGlass::paletteForTheme(m_mode);
-        const bool selected = isChecked();
-        const QRectF r = QRectF(rect()).adjusted(1.5, 1.5, -1.5, -1.5);
-        QPainterPath path;
-        if (cardPal.isLiquid) {
-            path.addRoundedRect(r, 12.0, 12.0);
-        } else {
-            path = LiquidGlass::chamferedRectPath(r, 9.0);
-        }
-
-        if (selected) {
-            p.setPen(QPen(QColor(cardPal.accent.red(),
-                                 cardPal.accent.green(),
-                                 cardPal.accent.blue(),
-                                 95),
-                          3.5));
-            p.setBrush(Qt::NoBrush);
-            p.drawPath(path);
-        }
-
-        // Mini preview fill inside card
-        QLinearGradient bg(r.topLeft(), r.bottomRight());
-        bg.setColorAt(0.0, cardPal.glassTop);
-        bg.setColorAt(1.0, cardPal.glassBottom);
-        p.fillPath(path, bg);
-
-        if (cardPal.isLiquid) {
-            p.save();
-            p.setClipPath(path);
-            QRectF gloss(r.left(), r.top(), r.width(), r.height() * 0.44);
-            QLinearGradient gGrad(gloss.topLeft(), gloss.bottomLeft());
-            gGrad.setColorAt(0.0, cardPal.specularArc);
-            gGrad.setColorAt(1.0, Qt::transparent);
-            p.fillRect(gloss, gGrad);
-            p.restore();
-        }
-
-        p.setPen(QPen(selected ? cardPal.accent
-                               : (underMouse() ? activePal.accentHover
-                                               : activePal.cardBorder),
-                      selected ? 1.6 : 1.0));
-        p.setBrush(Qt::NoBrush);
-        p.drawPath(path);
-
-        // Mini neon spectrum preview strip inside card
-        const QRectF bar(r.left() + 12.0, r.top() + 12.0, r.width() - 24.0, 5.0);
-        QLinearGradient barGrad(bar.topLeft(), bar.topRight());
-        barGrad.setColorAt(0.0, cardPal.accent);
-        barGrad.setColorAt(1.0, cardPal.accentSecondary);
-        p.setPen(Qt::NoPen);
-        p.setBrush(barGrad);
-        p.drawRoundedRect(bar, 2.5, 2.5);
-
-        QFont tf(QStringLiteral("Microsoft YaHei UI"), 9);
-        tf.setBold(true);
-        p.setFont(tf);
-        p.setPen(cardPal.textPrimary);
-        p.drawText(QRectF(r.left() + 12.0, r.top() + 25.0, r.width() - 24.0, 20.0),
-                   Qt::AlignLeft | Qt::AlignVCenter,
-                   m_title);
-
-        QFont mf(QStringLiteral("Consolas"), 8);
-        p.setFont(mf);
-        p.setPen(selected ? cardPal.accent : cardPal.textSecondary);
-        p.drawText(QRectF(r.left() + 12.0, r.top() + 46.0, r.width() - 24.0, 16.0),
-                   Qt::AlignLeft | Qt::AlignVCenter,
-                   m_tag);
-    }
-
-private:
-    LiquidGlass::ThemeMode m_mode;
-    QString m_title;
-    QString m_tag;
-};
-
 } // namespace
 
 ConfigWindow::ConfigWindow(QWidget* parent)
@@ -469,7 +367,7 @@ void ConfigWindow::setupUi()
     titleCol->setSpacing(2);
     auto* appTitle = new QLabel(QStringLiteral("AuraPin"), m_navPane);
     appTitle->setObjectName(QStringLiteral("NavTitle"));
-    m_subTitleLabel = new QLabel(QStringLiteral("极光贴图 · 液态玻璃版"), m_navPane);
+    m_subTitleLabel = new QLabel(QStringLiteral("极光贴图 · 通透液态玻璃"), m_navPane);
     m_subTitleLabel->setObjectName(QStringLiteral("NavSubtitle"));
     titleCol->addWidget(appTitle);
     titleCol->addWidget(m_subTitleLabel);
@@ -639,56 +537,11 @@ QWidget* ConfigWindow::buildGeneralPage()
     layout->setContentsMargins(18, 4, 20, 20);
     layout->setSpacing(14);
 
-    // 1. Overall Liquid Glass + Cyber theme cards (2x2 grid)
-    auto* themeCard = makeCard(
-      QStringLiteral("THEME // 01"),
-      QStringLiteral("整体液态玻璃与外观主题"),
-      QStringLiteral("Windows 11 原生 GPU 亚克力实时混色：默认启用高通透「液态玻璃」，同时保留赛博系列"));
-    auto* themeGrid = new QGridLayout();
-    themeGrid->setSpacing(10);
-    m_themeLiquidDarkBtn = new CyberThemeCard(
-      LiquidGlass::ThemeMode::LiquidDark,
-      QStringLiteral("深邃液态玻璃 (默认)"),
-      QStringLiteral("LIQUID GLASS DARK · 烟熏高透"),
-      themeCard);
-    m_themeLiquidLightBtn = new CyberThemeCard(
-      LiquidGlass::ThemeMode::LiquidLight,
-      QStringLiteral("通透液态玻璃"),
-      QStringLiteral("LIQUID GLASS LIGHT · 冰晶高透"),
-      themeCard);
-    m_themeCyberBtn = new CyberThemeCard(
-      LiquidGlass::ThemeMode::CyberNeon,
-      QStringLiteral("霓虹赛博"),
-      QStringLiteral("NEON CYAN · PURPLE HUD"),
-      themeCard);
-    m_themeQuantumBtn = new CyberThemeCard(
-      LiquidGlass::ThemeMode::QuantumIndigo,
-      QStringLiteral("量子深空"),
-      QStringLiteral("QUANTUM INDIGO HUD"),
-      themeCard);
-
-    themeGrid->addWidget(m_themeLiquidDarkBtn, 0, 0);
-    themeGrid->addWidget(m_themeLiquidLightBtn, 0, 1);
-    themeGrid->addWidget(m_themeCyberBtn, 1, 0);
-    themeGrid->addWidget(m_themeQuantumBtn, 1, 1);
-
-    auto bindTheme = [this](QPushButton* b, LiquidGlass::ThemeMode mode) {
-        connect(b, &QPushButton::clicked, this, [this, mode]() {
-            LiquidGlass::setThemeMode(mode);
-            applyTheme();
-            loadAllValues();
-        });
-    };
-    bindTheme(m_themeLiquidDarkBtn, LiquidGlass::ThemeMode::LiquidDark);
-    bindTheme(m_themeLiquidLightBtn, LiquidGlass::ThemeMode::LiquidLight);
-    bindTheme(m_themeCyberBtn, LiquidGlass::ThemeMode::CyberNeon);
-    bindTheme(m_themeQuantumBtn, LiquidGlass::ThemeMode::QuantumIndigo);
-    static_cast<QVBoxLayout*>(themeCard->layout())->addLayout(themeGrid);
-    layout->addWidget(themeCard);
-
-    // 2. Startup & behavior card
+    // 1. Startup & behavior card
     auto* baseCard =
-      makeCard(QStringLiteral("SYS // 02"), QStringLiteral("启动与驻留控制"));
+      makeCard(QStringLiteral("SYS // 01"),
+               QStringLiteral("启动与驻留控制"),
+               QStringLiteral("全局采用通透液态玻璃外观，支持 Win11 GPU 亚克力实时混色"));
     auto* baseLay = static_cast<QVBoxLayout*>(baseCard->layout());
     baseLay->addWidget(makeSwitchRow(
       QStringLiteral("开机自动启动"),
@@ -1693,10 +1546,6 @@ void ConfigWindow::loadAllValues()
     ConfigHandler cfg;
 
     const auto theme = LiquidGlass::currentThemeMode();
-    m_themeLiquidDarkBtn->setChecked(theme == LiquidGlass::ThemeMode::LiquidDark);
-    m_themeLiquidLightBtn->setChecked(theme == LiquidGlass::ThemeMode::LiquidLight);
-    m_themeCyberBtn->setChecked(theme == LiquidGlass::ThemeMode::CyberNeon);
-    m_themeQuantumBtn->setChecked(theme == LiquidGlass::ThemeMode::QuantumIndigo);
 
 #ifdef Q_OS_WIN
     const QString capHk = GlobalShortcutFilter::loadCaptureHotkey();
@@ -1793,11 +1642,9 @@ void ConfigWindow::loadAllValues()
     m_ocrDirectCopyCheck->setChecked(directCopy);
 
     m_configPathLabel->setText(
-      QStringLiteral("配置文件：%1\nFFmpeg 录屏引擎：%2")
+      QStringLiteral("配置文件：%1\n录屏引擎：%2")
         .arg(QDir::toNativeSeparators(cfg.configFilePath()),
-             ScreenRecorder::resolveFfmpegPath().isEmpty()
-               ? QStringLiteral("未检测到")
-               : QDir::toNativeSeparators(ScreenRecorder::resolveFfmpegPath())));
+             ScreenRecorder::engineDisplayName()));
 
     m_loading = false;
     if (m_appliedThemeId != static_cast<int>(theme)) {

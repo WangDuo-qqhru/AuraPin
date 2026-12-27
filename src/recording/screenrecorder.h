@@ -3,11 +3,11 @@
 #pragma once
 
 #include <QObject>
-#include <QProcess>
 #include <QRect>
+#include <QSize>
 #include <QString>
-#include <QStringList>
-#include <QTimer>
+#include <atomic>
+#include <thread>
 
 enum class RecordingFormat
 {
@@ -22,7 +22,6 @@ struct RecordingOptions
     int fps{ 30 };
     bool drawMouse{ true };
     QString outputPath;
-    QString ffmpegPath;
 };
 
 class ScreenRecorder : public QObject
@@ -47,35 +46,37 @@ public:
     void stop();
     void cancel();
 
+    static bool isNativeRecordingSupported();
+    static QString engineDisplayName();
     static QRect clampEvenRect(const QRect& physRect);
-    static QStringList buildCaptureArgs(const RecordingOptions& opt,
-                                        const QString& capturePath);
-    static QStringList buildGifConvertArgs(const QString& inputMp4,
-                                           const QString& outputGif,
-                                           int gifFps);
-    static QString resolveFfmpegPath();
     static QString generateDefaultOutputPath(RecordingFormat fmt,
                                              const QString& baseDir);
+
+    // 供单元测试在无界面环境下验证 Media Foundation MP4 与 GIF89a 真实编码链路
+    static bool encodeSyntheticFramesToMp4(const QString& outputPath,
+                                           const QSize& size,
+                                           int fps,
+                                           int frameCount,
+                                           QString* errorOut = nullptr);
+    static bool encodeSyntheticFramesToGif(const QString& outputPath,
+                                           const QSize& size,
+                                           int fps,
+                                           int frameCount,
+                                           QString* errorOut = nullptr);
 
 signals:
     void stateChanged(ScreenRecorder::State state);
     void finished(const QString& outputPath);
     void failed(const QString& errorMessage);
 
-private slots:
-    void onProcessFinished(int exitCode, QProcess::ExitStatus exitStatus);
-    void onProcessError(QProcess::ProcessError err);
-    void onStopTimeout();
-
 private:
-    void cleanupTempFiles();
     void setState(State s);
+    void joinWorker();
+    void workerLoop(RecordingOptions opt);
 
     State m_state{ State::Idle };
     RecordingOptions m_options;
-    QString m_captureTempPath;
-    QString m_stderrTail;
-    QProcess* m_process{ nullptr };
-    QTimer m_stopTimer;
-    bool m_canceling{ false };
+    std::thread m_worker;
+    std::atomic<bool> m_stopRequested{ false };
+    std::atomic<bool> m_cancelRequested{ false };
 };

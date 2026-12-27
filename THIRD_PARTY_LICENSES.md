@@ -10,8 +10,7 @@ AuraPin（极光贴图）本体遵循 **GNU General Public License v3.0 or later
 | **Qt 6 (6.9.3)** | 跨平台 GUI、图形渲染与事件框架 | 动态链接 (`Qt6Core.dll` 等) | `LGPL-3.0-only` / `GPL-3.0-only` | https://code.qt.io/ |
 | **KDSingleApplication** | 单实例检测与本地进程间通信 | 静态链接库 (`external/` / FetchContent) | `MIT` | https://github.com/KDAB/KDSingleApplication |
 | **Qt-Color-Widgets** | 颜色拾取与色轮控件 | 静态链接库 (FetchContent) | `LGPL-3.0-or-later` | https://gitlab.com/mattbas/Qt-Color-Widgets |
-| **RapidOCR-json & PaddleOCR PP-OCRv4 Models** | 本地离线 OCR 识别引擎与 ONNX 模型 | 随包附带独立可执行程序 (`ocr/`) | `Apache-2.0` | https://github.com/hiroi-sora/RapidOCR-json <br> https://github.com/PaddlePaddle/PaddleOCR |
-| **FFmpeg 9.1 (gyan.dev essentials)** | 局部录屏 MP4 (`libx264`) 与 GIF 编码引擎（`--enable-gpl --enable-version3`，不含 `nonfree`） | 随包附带独立可执行程序 (`ffmpeg/`) | `GPL-3.0-or-later` | https://ffmpeg.org/ <br> https://www.gyan.dev/ffmpeg/builds/ |
+| **RapidOCR-json & PaddleOCR PP-OCRv4 Models** | 本地离线 OCR 识别引擎与 ONNX 模型 | 随包附带独立可执行程序 (`ocr/`，默认内置简体中文 V4 中英模型) | `Apache-2.0` | https://github.com/hiroi-sora/RapidOCR-json <br> https://github.com/PaddlePaddle/PaddleOCR |
 | **NSIS (Nullsoft Scriptable Install System 3.11)** | Windows 单文件安装程序打包器 | 构建打包期工具 | `zlib/libpng` | https://nsis.sourceforge.io/ |
 
 ---
@@ -19,7 +18,8 @@ AuraPin（极光贴图）本体遵循 **GNU General Public License v3.0 or later
 ## 许可证履约说明
 
 1. **GPLv3 / LGPLv3 源码获取说明（GPLv3 第 6 条 / LGPLv3 第 4 条）**
-   - AuraPin 完整源代码托管于本项目代码仓库；Qt 6、FFmpeg 与 Qt-Color-Widgets 的对应上游源码可通过上表链接获取，安装目录中亦随附完整的 `LICENSE` 与 `ffmpeg/LICENSE` 文本。
+   - AuraPin 完整源代码托管于本项目代码仓库；Qt 6 与 Qt-Color-Widgets 的对应上游源码可通过上表链接获取，安装目录中亦随附完整的 `LICENSE` 文本。
+   - 录屏模块自 v2.1.0 起采用 Windows 原生 Media Foundation (H.264) 与内置纯 C++ GIF89a 编码器，不再随包分发 FFmpeg 二进制文件。
    - Qt 6 以官方标准动态库形式随包分发，用户可按 LGPLv3 规范自行替换兼容版本的 Qt DLL。
 2. **Apache-2.0 声明（Apache-2.0 第 4 条）**
    - 本地 OCR 模块调用随包分发的 `RapidOCR-json` 与 PaddleOCR PP-OCRv4 推理模型，二者保留原上游版权声明与模型配置文件，仅作纯本地命令行/管道调用。

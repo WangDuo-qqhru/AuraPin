@@ -75,7 +75,6 @@ private:
     RecordingFormat m_format{ RecordingFormat::Mp4 };
     int m_fps{ 30 };
     bool m_drawMouse{ true };
-    QString m_ffmpegPath;
     QString m_lastSavedPath;
 
     QTimer m_elapsedUiTimer;

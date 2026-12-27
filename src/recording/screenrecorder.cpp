@@ -1,59 +1,328 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "screenrecorder.h"
-#include "utils/liquidglasstheme.h"
+#include "nativegifencoder.h"
 
-#include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
-#include <QSettings>
+#include <QMetaObject>
 #include <QStandardPaths>
 #include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <cstring>
+#include <vector>
+
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <codecapi.h>
+#include <mfapi.h>
+#include <mfidl.h>
+#include <mfreadwrite.h>
+#include <windows.h>
 
 namespace {
 
-QString uiRecordingConfigPath()
+template<typename T>
+void safeRelease(T*& ptr)
 {
-    return LiquidGlass::uiConfigFilePath();
+    if (ptr) {
+        ptr->Release();
+        ptr = nullptr;
+    }
+}
+
+QString formatHrError(const char* stage, HRESULT hr)
+{
+    return QStringLiteral("%1 (0x%2)")
+      .arg(QLatin1String(stage))
+      .arg(static_cast<unsigned long>(hr), 8, 16, QLatin1Char('0'));
+}
+
+struct MfMp4Writer
+{
+    IMFSinkWriter* writer{ nullptr };
+    DWORD streamIndex{ 0 };
+    int width{ 0 };
+    int height{ 0 };
+    int fps{ 30 };
+    LONGLONG frameDuration100ns{ 333333 };
+    bool mfStarted{ false };
+    bool comInitialized{ false };
+
+    ~MfMp4Writer() { cleanup(); }
+
+    bool open(const QString& outputPath, int w, int h, int targetFps, QString* err)
+    {
+        width = w;
+        height = h;
+        fps = std::clamp(targetFps, 1, 120);
+        frameDuration100ns = 10000000LL / fps;
+
+        HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        if (SUCCEEDED(hr)) {
+            comInitialized = true;
+        } else if (hr != RPC_E_CHANGED_MODE) {
+            if (err) {
+                *err = formatHrError("CoInitializeEx failed", hr);
+            }
+            return false;
+        }
+
+        hr = MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET);
+        if (FAILED(hr)) {
+            if (err) {
+                *err = formatHrError("MFStartup failed", hr);
+            }
+            return false;
+        }
+        mfStarted = true;
+
+        QFileInfo outInfo(outputPath);
+        QDir().mkpath(outInfo.absolutePath());
+        const std::wstring wPath = QDir::toNativeSeparators(outputPath).toStdWString();
+
+        // 优先尝试硬件加速编码器，失败时回退到纯软件 SinkWriter
+        if (!initSinkWriter(wPath, true, err)) {
+            cleanupWriterOnly();
+            if (!initSinkWriter(wPath, false, err)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool writeFrame(const uint8_t* bgraTopDown,
+                    int strideBytes,
+                    LONGLONG sampleTime100ns,
+                    QString* err)
+    {
+        if (!writer || !bgraTopDown) {
+            return false;
+        }
+        const DWORD frameBytes = static_cast<DWORD>(width * height * 4);
+        IMFMediaBuffer* buffer = nullptr;
+        HRESULT hr = MFCreateMemoryBuffer(frameBytes, &buffer);
+        if (FAILED(hr)) {
+            if (err) {
+                *err = formatHrError("MFCreateMemoryBuffer failed", hr);
+            }
+            return false;
+        }
+
+        BYTE* dst = nullptr;
+        hr = buffer->Lock(&dst, nullptr, nullptr);
+        if (SUCCEEDED(hr)) {
+            const int rowBytes = width * 4;
+            for (int y = 0; y < height; ++y) {
+                std::memcpy(dst + static_cast<size_t>(y) * rowBytes,
+                            bgraTopDown + static_cast<size_t>(y) * strideBytes,
+                            static_cast<size_t>(rowBytes));
+            }
+            buffer->Unlock();
+            buffer->SetCurrentLength(frameBytes);
+        } else {
+            safeRelease(buffer);
+            if (err) {
+                *err = formatHrError("IMFMediaBuffer::Lock failed", hr);
+            }
+            return false;
+        }
+
+        IMFSample* sample = nullptr;
+        hr = MFCreateSample(&sample);
+        if (SUCCEEDED(hr)) {
+            sample->AddBuffer(buffer);
+            sample->SetSampleTime(sampleTime100ns);
+            sample->SetSampleDuration(frameDuration100ns);
+            hr = writer->WriteSample(streamIndex, sample);
+        }
+        safeRelease(sample);
+        safeRelease(buffer);
+
+        if (FAILED(hr)) {
+            if (err) {
+                *err = formatHrError("IMFSinkWriter::WriteSample failed", hr);
+            }
+            return false;
+        }
+        return true;
+    }
+
+    bool finalize(QString* err)
+    {
+        if (!writer) {
+            return false;
+        }
+        const HRESULT hr = writer->Finalize();
+        cleanup();
+        if (FAILED(hr)) {
+            if (err) {
+                *err = formatHrError("IMFSinkWriter::Finalize failed", hr);
+            }
+            return false;
+        }
+        return true;
+    }
+
+    void cleanupWriterOnly() { safeRelease(writer); }
+
+    void cleanup()
+    {
+        cleanupWriterOnly();
+        if (mfStarted) {
+            MFShutdown();
+            mfStarted = false;
+        }
+        if (comInitialized) {
+            CoUninitialize();
+            comInitialized = false;
+        }
+    }
+
+private:
+    bool initSinkWriter(const std::wstring& wPath, bool tryHardware, QString* err)
+    {
+        IMFAttributes* attrs = nullptr;
+        HRESULT hr = MFCreateAttributes(&attrs, 2);
+        if (SUCCEEDED(hr)) {
+            attrs->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING, TRUE);
+            if (tryHardware) {
+                attrs->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, TRUE);
+            }
+        }
+
+        hr = MFCreateSinkWriterFromURL(wPath.c_str(), nullptr, attrs, &writer);
+        safeRelease(attrs);
+        if (FAILED(hr)) {
+            if (err) {
+                *err = formatHrError("MFCreateSinkWriterFromURL failed", hr);
+            }
+            return false;
+        }
+
+        IMFMediaType* outType = nullptr;
+        hr = MFCreateMediaType(&outType);
+        if (FAILED(hr)) {
+            safeRelease(outType);
+            return false;
+        }
+
+        const UINT64 pixels = static_cast<UINT64>(width) * height;
+        const UINT32 bitrate = static_cast<UINT32>(
+          std::clamp<UINT64>(pixels * fps / 4, 800000ULL, 12000000ULL));
+
+        outType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+        outType->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_H264);
+        outType->SetUINT32(MF_MT_AVG_BITRATE, bitrate);
+        outType->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
+        outType->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Main);
+        MFSetAttributeSize(outType, MF_MT_FRAME_SIZE, width, height);
+        MFSetAttributeRatio(outType, MF_MT_FRAME_RATE, fps, 1);
+        MFSetAttributeRatio(outType, MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
+
+        hr = writer->AddStream(outType, &streamIndex);
+        safeRelease(outType);
+        if (FAILED(hr)) {
+            if (err) {
+                *err = formatHrError("AddStream(H264) failed", hr);
+            }
+            return false;
+        }
+
+        IMFMediaType* inType = nullptr;
+        hr = MFCreateMediaType(&inType);
+        if (FAILED(hr)) {
+            safeRelease(inType);
+            return false;
+        }
+        inType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+        inType->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32);
+        inType->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
+        // 正数 stride 显式声明 top-down 帧序，防止编码画面上下颠倒
+        inType->SetUINT32(MF_MT_DEFAULT_STRIDE, static_cast<UINT32>(width * 4));
+        MFSetAttributeSize(inType, MF_MT_FRAME_SIZE, width, height);
+        MFSetAttributeRatio(inType, MF_MT_FRAME_RATE, fps, 1);
+        MFSetAttributeRatio(inType, MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
+
+        hr = writer->SetInputMediaType(streamIndex, inType, nullptr);
+        safeRelease(inType);
+        if (FAILED(hr)) {
+            if (err) {
+                *err = formatHrError("SetInputMediaType(RGB32) failed", hr);
+            }
+            return false;
+        }
+
+        hr = writer->BeginWriting();
+        if (FAILED(hr)) {
+            if (err) {
+                *err = formatHrError("BeginWriting failed", hr);
+            }
+            return false;
+        }
+        return true;
+    }
+};
+
+void drawSystemCursorOnMemDc(HDC memDc, int originX, int originY)
+{
+    CURSORINFO ci{};
+    ci.cbSize = sizeof(ci);
+    if (!GetCursorInfo(&ci) || (ci.flags & CURSOR_SHOWING) == 0 || !ci.hCursor) {
+        return;
+    }
+    ICONINFO ii{};
+    if (GetIconInfo(ci.hCursor, &ii)) {
+        const int drawX = ci.ptScreenPos.x - originX - static_cast<int>(ii.xHotspot);
+        const int drawY = ci.ptScreenPos.y - originY - static_cast<int>(ii.yHotspot);
+        DrawIconEx(memDc, drawX, drawY, ci.hCursor, 0, 0, 0, nullptr, DI_NORMAL);
+        if (ii.hbmMask) {
+            DeleteObject(ii.hbmMask);
+        }
+        if (ii.hbmColor) {
+            DeleteObject(ii.hbmColor);
+        }
+    }
 }
 
 } // namespace
+#endif
 
 ScreenRecorder::ScreenRecorder(QObject* parent)
   : QObject(parent)
-  , m_process(new QProcess(this))
-{
-    connect(m_process,
-            qOverload<int, QProcess::ExitStatus>(&QProcess::finished),
-            this,
-            &ScreenRecorder::onProcessFinished);
-    connect(m_process,
-            &QProcess::errorOccurred,
-            this,
-            &ScreenRecorder::onProcessError);
-    connect(m_process, &QProcess::readyReadStandardError, this, [this]() {
-        const QString chunk = QString::fromUtf8(m_process->readAllStandardError());
-        m_stderrTail += chunk;
-        if (m_stderrTail.size() > 2000) {
-            m_stderrTail = m_stderrTail.right(2000);
-        }
-    });
-
-    m_stopTimer.setSingleShot(true);
-    m_stopTimer.setInterval(6000);
-    connect(&m_stopTimer, &QTimer::timeout, this, &ScreenRecorder::onStopTimeout);
-}
+{}
 
 ScreenRecorder::~ScreenRecorder()
 {
-    if (m_process && m_process->state() != QProcess::NotRunning) {
-        m_canceling = true;
-        m_process->kill();
-        m_process->waitForFinished(1000);
-        cleanupTempFiles();
+    if (m_worker.joinable()) {
+        m_cancelRequested.store(true);
+        m_stopRequested.store(true);
+        joinWorker();
     }
+}
+
+bool ScreenRecorder::isNativeRecordingSupported()
+{
+#ifdef Q_OS_WIN
+    return true;
+#else
+    return false;
+#endif
+}
+
+QString ScreenRecorder::engineDisplayName()
+{
+#ifdef Q_OS_WIN
+    return QStringLiteral("Windows 原生 Media Foundation (H.264) / 内置 GIF");
+#else
+    return QStringLiteral("当前平台暂未适配原生录屏引擎");
+#endif
 }
 
 QRect ScreenRecorder::clampEvenRect(const QRect& physRect)
@@ -63,120 +332,6 @@ QRect ScreenRecorder::clampEvenRect(const QRect& physRect)
     w = std::max(2, w - (w & 1));
     h = std::max(2, h - (h & 1));
     return QRect(physRect.x(), physRect.y(), w, h);
-}
-
-QStringList ScreenRecorder::buildCaptureArgs(const RecordingOptions& opt,
-                                             const QString& capturePath)
-{
-    const QRect r = clampEvenRect(opt.physicalRect);
-    const int fps = std::clamp(opt.fps, 1, 120);
-    return {
-        QStringLiteral("-y"),
-        QStringLiteral("-hide_banner"),
-        QStringLiteral("-loglevel"),
-        QStringLiteral("warning"),
-        QStringLiteral("-f"),
-        QStringLiteral("gdigrab"),
-        QStringLiteral("-framerate"),
-        QString::number(fps),
-        QStringLiteral("-draw_mouse"),
-        opt.drawMouse ? QStringLiteral("1") : QStringLiteral("0"),
-        QStringLiteral("-offset_x"),
-        QString::number(r.x()),
-        QStringLiteral("-offset_y"),
-        QString::number(r.y()),
-        QStringLiteral("-video_size"),
-        QStringLiteral("%1x%2").arg(r.width()).arg(r.height()),
-        QStringLiteral("-i"),
-        QStringLiteral("desktop"),
-        QStringLiteral("-c:v"),
-        QStringLiteral("libx264"),
-        QStringLiteral("-preset"),
-        QStringLiteral("ultrafast"),
-        QStringLiteral("-crf"),
-        QStringLiteral("22"),
-        QStringLiteral("-pix_fmt"),
-        QStringLiteral("yuv420p"),
-        QStringLiteral("-movflags"),
-        QStringLiteral("+faststart"),
-        capturePath,
-    };
-}
-
-QStringList ScreenRecorder::buildGifConvertArgs(const QString& inputMp4,
-                                                const QString& outputGif,
-                                                int gifFps)
-{
-    const int fps = std::clamp(gifFps, 1, 60);
-    const QString vf =
-      QStringLiteral(
-        "fps=%1,split[s0][s1];[s0]palettegen=stats_mode=diff[p];"
-        "[s1][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle")
-        .arg(fps);
-    return {
-        QStringLiteral("-y"),
-        QStringLiteral("-hide_banner"),
-        QStringLiteral("-loglevel"),
-        QStringLiteral("warning"),
-        QStringLiteral("-i"),
-        inputMp4,
-        QStringLiteral("-vf"),
-        vf,
-        QStringLiteral("-loop"),
-        QStringLiteral("0"),
-        outputGif,
-    };
-}
-
-QString ScreenRecorder::resolveFfmpegPath()
-{
-    const QString cfgPath = uiRecordingConfigPath();
-    if (!cfgPath.isEmpty()) {
-        QSettings s(cfgPath, QSettings::IniFormat);
-        s.beginGroup(QStringLiteral("Recording"));
-        const QString custom = s.value(QStringLiteral("ffmpegPath")).toString().trimmed();
-        s.endGroup();
-        if (!custom.isEmpty() && QFileInfo::exists(custom)) {
-            return custom;
-        }
-    }
-
-    const QString appDir = QCoreApplication::applicationDirPath();
-    if (!appDir.isEmpty()) {
-        const QString bundled =
-          QDir(appDir).filePath(QStringLiteral("ffmpeg/ffmpeg.exe"));
-        if (QFileInfo::exists(bundled)) {
-            return bundled;
-        }
-        const QString sibling = QDir(appDir).filePath(QStringLiteral("ffmpeg.exe"));
-        if (QFileInfo::exists(sibling)) {
-            return sibling;
-        }
-    }
-
-    const QString envExe = qEnvironmentVariable("AURAPIN_FFMPEG_EXE").trimmed();
-    if (!envExe.isEmpty() && QFileInfo::exists(envExe)) {
-        return envExe;
-    }
-
-    const QString envDir = qEnvironmentVariable("AURAPIN_FFMPEG_DIR").trimmed();
-    if (!envDir.isEmpty()) {
-        const QString inBin = QDir(envDir).filePath(QStringLiteral("bin/ffmpeg.exe"));
-        if (QFileInfo::exists(inBin)) {
-            return inBin;
-        }
-        const QString inRoot = QDir(envDir).filePath(QStringLiteral("ffmpeg.exe"));
-        if (QFileInfo::exists(inRoot)) {
-            return inRoot;
-        }
-    }
-
-    const QString inPath =
-      QStandardPaths::findExecutable(QStringLiteral("ffmpeg"));
-    if (!inPath.isEmpty() && QFileInfo::exists(inPath)) {
-        return inPath;
-    }
-    return {};
 }
 
 QString ScreenRecorder::generateDefaultOutputPath(RecordingFormat fmt,
@@ -198,20 +353,15 @@ QString ScreenRecorder::generateDefaultOutputPath(RecordingFormat fmt,
 
 bool ScreenRecorder::start(const RecordingOptions& opt, QString* errorOut)
 {
-    if (m_state != State::Idle) {
+    if (!isNativeRecordingSupported()) {
         if (errorOut) {
-            *errorOut = QStringLiteral("录屏引擎正在运行中");
+            *errorOut = QStringLiteral("当前平台暂不支持原生录屏");
         }
         return false;
     }
-
-    QString ffmpeg = opt.ffmpegPath.trimmed();
-    if (ffmpeg.isEmpty()) {
-        ffmpeg = resolveFfmpegPath();
-    }
-    if (ffmpeg.isEmpty() || !QFileInfo::exists(ffmpeg)) {
+    if (m_state != State::Idle || m_worker.joinable()) {
         if (errorOut) {
-            *errorOut = QStringLiteral("未找到 ffmpeg.exe 录屏引擎");
+            *errorOut = QStringLiteral("录屏引擎正在运行中");
         }
         return false;
     }
@@ -223,156 +373,45 @@ bool ScreenRecorder::start(const RecordingOptions& opt, QString* errorOut)
     }
 
     m_options = opt;
-    m_options.ffmpegPath = ffmpeg;
-    m_canceling = false;
-    m_stderrTail.clear();
+    m_options.physicalRect = clampEvenRect(opt.physicalRect);
+    m_options.fps = std::clamp(opt.fps, 1, 120);
 
-    QFileInfo outInfo(m_options.outputPath);
-    QDir().mkpath(outInfo.absolutePath());
-
-    if (m_options.format == RecordingFormat::Gif) {
-        m_captureTempPath = m_options.outputPath + QStringLiteral(".tmp.mp4");
-    } else {
-        m_captureTempPath.clear();
-    }
-
-    const QString targetCapture =
-      (m_options.format == RecordingFormat::Gif) ? m_captureTempPath
-                                                 : m_options.outputPath;
-    const QStringList args = buildCaptureArgs(m_options, targetCapture);
-
+    m_stopRequested.store(false);
+    m_cancelRequested.store(false);
     setState(State::Recording);
-    m_process->start(m_options.ffmpegPath, args);
-    if (!m_process->waitForStarted(3000)) {
-        setState(State::Idle);
-        if (errorOut) {
-            *errorOut = QStringLiteral("启动 ffmpeg 失败: %1")
-                          .arg(m_process->errorString());
-        }
-        return false;
-    }
+
+    const RecordingOptions workerOpt = m_options;
+    m_worker = std::thread([this, workerOpt]() { workerLoop(workerOpt); });
     return true;
 }
 
 void ScreenRecorder::stop()
 {
-    if (m_state != State::Recording || !m_process ||
-        m_process->state() == QProcess::NotRunning) {
+    if (m_state != State::Recording) {
         return;
     }
-    m_canceling = false;
-    // 向 ffmpeg stdin 发送 'q' 让 MP4 正常写入 moov atom
-    m_process->write("q\n");
-    m_process->closeWriteChannel();
-    m_stopTimer.start();
+    m_cancelRequested.store(false);
+    m_stopRequested.store(true);
 }
 
 void ScreenRecorder::cancel()
 {
-    m_canceling = true;
-    if (m_state == State::Idle) {
+    if (m_state == State::Idle && !m_worker.joinable()) {
         return;
     }
-    if (m_process && m_process->state() != QProcess::NotRunning) {
-        if (m_state == State::Recording) {
-            m_process->write("q\n");
-            m_process->closeWriteChannel();
-        }
-        m_stopTimer.start();
-    } else {
-        cleanupTempFiles();
-        setState(State::Idle);
-    }
-}
-
-void ScreenRecorder::onStopTimeout()
-{
-    if (m_process && m_process->state() != QProcess::NotRunning) {
-        m_process->kill();
-    }
-}
-
-void ScreenRecorder::onProcessError(QProcess::ProcessError)
-{
-    if (m_canceling) {
-        return;
-    }
-    m_stopTimer.stop();
-    const QString err = m_stderrTail.trimmed().isEmpty()
-                          ? m_process->errorString()
-                          : m_stderrTail.trimmed();
-    cleanupTempFiles();
-    setState(State::Idle);
-    emit failed(QStringLiteral("录制进程异常: %1").arg(err));
-}
-
-void ScreenRecorder::onProcessFinished(int exitCode, QProcess::ExitStatus exitStatus)
-{
-    m_stopTimer.stop();
-    if (m_canceling) {
-        cleanupTempFiles();
+    m_cancelRequested.store(true);
+    m_stopRequested.store(true);
+    joinWorker();
+    if (!m_options.outputPath.isEmpty()) {
         QFile::remove(m_options.outputPath);
-        setState(State::Idle);
-        return;
     }
-
-    if (m_state == State::Recording) {
-        const QString recordedFile =
-          (m_options.format == RecordingFormat::Gif) ? m_captureTempPath
-                                                     : m_options.outputPath;
-        const bool okFile = QFileInfo::exists(recordedFile) &&
-                            QFileInfo(recordedFile).size() > 0;
-        if (!okFile || exitStatus == QProcess::CrashExit) {
-            const QString msg = m_stderrTail.trimmed().isEmpty()
-                                  ? QStringLiteral("录制退出码 %1").arg(exitCode)
-                                  : m_stderrTail.trimmed();
-            cleanupTempFiles();
-            setState(State::Idle);
-            emit failed(msg);
-            return;
-        }
-
-        if (m_options.format == RecordingFormat::Mp4) {
-            setState(State::Idle);
-            emit finished(m_options.outputPath);
-            return;
-        }
-
-        // 进入 GIF 2-pass 高画质调色板转换
-        setState(State::ConvertingGif);
-        m_stderrTail.clear();
-        const QStringList gifArgs = buildGifConvertArgs(
-          m_captureTempPath, m_options.outputPath, m_options.fps);
-        m_process->start(m_options.ffmpegPath, gifArgs);
-        if (!m_process->waitForStarted(3000)) {
-            cleanupTempFiles();
-            setState(State::Idle);
-            emit failed(QStringLiteral("启动 GIF 转码失败"));
-        }
-        return;
-    }
-
-    if (m_state == State::ConvertingGif) {
-        cleanupTempFiles();
-        const bool okGif = QFileInfo::exists(m_options.outputPath) &&
-                           QFileInfo(m_options.outputPath).size() > 0;
-        setState(State::Idle);
-        if (okGif && exitCode == 0 && exitStatus == QProcess::NormalExit) {
-            emit finished(m_options.outputPath);
-        } else {
-            const QString msg = m_stderrTail.trimmed().isEmpty()
-                                  ? QStringLiteral("GIF 转码失败 (%1)").arg(exitCode)
-                                  : m_stderrTail.trimmed();
-            emit failed(msg);
-        }
-    }
+    setState(State::Idle);
 }
 
-void ScreenRecorder::cleanupTempFiles()
+void ScreenRecorder::joinWorker()
 {
-    if (!m_captureTempPath.isEmpty()) {
-        QFile::remove(m_captureTempPath);
-        m_captureTempPath.clear();
+    if (m_worker.joinable()) {
+        m_worker.join();
     }
 }
 
@@ -382,4 +421,277 @@ void ScreenRecorder::setState(State s)
         m_state = s;
         emit stateChanged(s);
     }
+}
+
+void ScreenRecorder::workerLoop(RecordingOptions opt)
+{
+#ifdef Q_OS_WIN
+    const QRect r = opt.physicalRect;
+    const int w = r.width();
+    const int h = r.height();
+    const int fps = opt.fps;
+    const qint64 frameIntervalUs = 1000000LL / fps;
+
+    // 分配单个 top-down 32-bit BGRA DIBSection 复用整个录屏周期
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = w;
+    bmi.bmiHeader.biHeight = -h; // top-down
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    HDC screenDc = GetDC(nullptr);
+    HDC memDc = CreateCompatibleDC(screenDc);
+    void* dibBits = nullptr;
+    HBITMAP dibBmp =
+      CreateDIBSection(screenDc, &bmi, DIB_RGB_COLORS, &dibBits, nullptr, 0);
+    ReleaseDC(nullptr, screenDc);
+
+    if (!memDc || !dibBmp || !dibBits) {
+        if (dibBmp) {
+            DeleteObject(dibBmp);
+        }
+        if (memDc) {
+            DeleteDC(memDc);
+        }
+        QMetaObject::invokeMethod(
+          this,
+          [this]() {
+              joinWorker();
+              setState(State::Idle);
+              emit failed(QStringLiteral("初始化 GDI 屏幕捕获缓冲区失败"));
+          },
+          Qt::QueuedConnection);
+        return;
+    }
+
+    HGDIOBJ oldObj = SelectObject(memDc, dibBmp);
+    const int strideBytes = w * 4;
+    QString errMsg;
+    bool ok = true;
+
+    if (opt.format == RecordingFormat::Gif) {
+        NativeGifEncoder gif;
+        ok = gif.begin(opt.outputPath, w, h, fps, &errMsg);
+        if (ok) {
+            QElapsedTimer clock;
+            clock.start();
+            qint64 nextCaptureUs = 0;
+
+            while (!m_stopRequested.load()) {
+                HDC curScreenDc = GetDC(nullptr);
+                if (curScreenDc) {
+                    BitBlt(memDc,
+                           0,
+                           0,
+                           w,
+                           h,
+                           curScreenDc,
+                           r.x(),
+                           r.y(),
+                           SRCCOPY | CAPTUREBLT);
+                    ReleaseDC(nullptr, curScreenDc);
+                }
+                if (opt.drawMouse) {
+                    drawSystemCursorOnMemDc(memDc, r.x(), r.y());
+                }
+
+                if (!gif.addFrame(static_cast<const uint8_t*>(dibBits),
+                                  strideBytes,
+                                  &errMsg)) {
+                    ok = false;
+                    break;
+                }
+
+                nextCaptureUs += frameIntervalUs;
+                const qint64 nowUs = clock.nsecsElapsed() / 1000;
+                const qint64 waitUs = nextCaptureUs - nowUs;
+                if (waitUs > 1000) {
+                    std::this_thread::sleep_for(
+                      std::chrono::microseconds(std::min<qint64>(waitUs, 100000)));
+                }
+            }
+
+            if (m_cancelRequested.load()) {
+                gif.abort();
+            } else if (ok) {
+                ok = gif.finish(&errMsg);
+            } else {
+                gif.abort();
+            }
+        }
+    } else {
+        MfMp4Writer mp4;
+        ok = mp4.open(opt.outputPath, w, h, fps, &errMsg);
+        if (ok) {
+            QElapsedTimer clock;
+            clock.start();
+            qint64 nextCaptureUs = 0;
+            LONGLONG lastPts = -1;
+
+            while (!m_stopRequested.load()) {
+                HDC curScreenDc = GetDC(nullptr);
+                if (curScreenDc) {
+                    BitBlt(memDc,
+                           0,
+                           0,
+                           w,
+                           h,
+                           curScreenDc,
+                           r.x(),
+                           r.y(),
+                           SRCCOPY | CAPTUREBLT);
+                    ReleaseDC(nullptr, curScreenDc);
+                }
+                if (opt.drawMouse) {
+                    drawSystemCursorOnMemDc(memDc, r.x(), r.y());
+                }
+
+                LONGLONG pts100ns = clock.nsecsElapsed() / 100;
+                if (pts100ns <= lastPts) {
+                    pts100ns = lastPts + 1;
+                }
+                lastPts = pts100ns;
+
+                if (!mp4.writeFrame(static_cast<const uint8_t*>(dibBits),
+                                    strideBytes,
+                                    pts100ns,
+                                    &errMsg)) {
+                    ok = false;
+                    break;
+                }
+
+                nextCaptureUs += frameIntervalUs;
+                const qint64 nowUs = clock.nsecsElapsed() / 1000;
+                const qint64 waitUs = nextCaptureUs - nowUs;
+                if (waitUs > 1000) {
+                    std::this_thread::sleep_for(
+                      std::chrono::microseconds(std::min<qint64>(waitUs, 100000)));
+                }
+            }
+
+            if (m_cancelRequested.load()) {
+                mp4.cleanup();
+                QFile::remove(opt.outputPath);
+            } else if (ok) {
+                ok = mp4.finalize(&errMsg);
+            } else {
+                mp4.cleanup();
+                QFile::remove(opt.outputPath);
+            }
+        }
+    }
+
+    SelectObject(memDc, oldObj);
+    DeleteObject(dibBmp);
+    DeleteDC(memDc);
+
+    const bool canceled = m_cancelRequested.load();
+    const QString savedPath = opt.outputPath;
+
+    QMetaObject::invokeMethod(
+      this,
+      [this, canceled, ok, savedPath, errMsg]() {
+          joinWorker();
+          setState(State::Idle);
+          if (canceled) {
+              return;
+          }
+          if (ok && QFileInfo::exists(savedPath) && QFileInfo(savedPath).size() > 0) {
+              emit finished(savedPath);
+          } else {
+              emit failed(errMsg.isEmpty() ? QStringLiteral("录制输出文件为空")
+                                           : errMsg);
+          }
+      },
+      Qt::QueuedConnection);
+#else
+    Q_UNUSED(opt);
+#endif
+}
+
+bool ScreenRecorder::encodeSyntheticFramesToMp4(const QString& outputPath,
+                                                const QSize& size,
+                                                int fps,
+                                                int frameCount,
+                                                QString* errorOut)
+{
+#ifdef Q_OS_WIN
+    const QRect r = clampEvenRect(QRect(QPoint(0, 0), size));
+    const int w = r.width();
+    const int h = r.height();
+    const int safeFps = std::clamp(fps, 1, 60);
+    const int count = std::max(1, frameCount);
+
+    MfMp4Writer mp4;
+    if (!mp4.open(outputPath, w, h, safeFps, errorOut)) {
+        return false;
+    }
+
+    std::vector<uint8_t> frame(static_cast<size_t>(w) * h * 4, 0);
+    const int stride = w * 4;
+    const LONGLONG dur = 10000000LL / safeFps;
+
+    for (int f = 0; f < count; ++f) {
+        const uint8_t b = static_cast<uint8_t>((f * 50) & 0xFF);
+        const uint8_t g = static_cast<uint8_t>((100 + f * 30) & 0xFF);
+        const uint8_t red = static_cast<uint8_t>((220 - f * 25) & 0xFF);
+        for (int i = 0; i < w * h; ++i) {
+            frame[i * 4 + 0] = b;
+            frame[i * 4 + 1] = g;
+            frame[i * 4 + 2] = red;
+            frame[i * 4 + 3] = 255;
+        }
+        if (!mp4.writeFrame(frame.data(), stride, dur * f, errorOut)) {
+            return false;
+        }
+    }
+    return mp4.finalize(errorOut);
+#else
+    Q_UNUSED(outputPath);
+    Q_UNUSED(size);
+    Q_UNUSED(fps);
+    Q_UNUSED(frameCount);
+    if (errorOut) {
+        *errorOut = QStringLiteral("Media Foundation 仅支持 Windows");
+    }
+    return false;
+#endif
+}
+
+bool ScreenRecorder::encodeSyntheticFramesToGif(const QString& outputPath,
+                                                const QSize& size,
+                                                int fps,
+                                                int frameCount,
+                                                QString* errorOut)
+{
+    const QRect r = clampEvenRect(QRect(QPoint(0, 0), size));
+    const int w = r.width();
+    const int h = r.height();
+    const int count = std::max(1, frameCount);
+
+    NativeGifEncoder gif;
+    if (!gif.begin(outputPath, w, h, fps, errorOut)) {
+        return false;
+    }
+
+    std::vector<uint8_t> frame(static_cast<size_t>(w) * h * 4, 0);
+    const int stride = w * 4;
+    for (int f = 0; f < count; ++f) {
+        const uint8_t b = static_cast<uint8_t>((f * 60) & 0xFF);
+        const uint8_t g = static_cast<uint8_t>((80 + f * 40) & 0xFF);
+        const uint8_t red = static_cast<uint8_t>((240 - f * 45) & 0xFF);
+        for (int i = 0; i < w * h; ++i) {
+            frame[i * 4 + 0] = b;
+            frame[i * 4 + 1] = g;
+            frame[i * 4 + 2] = red;
+            frame[i * 4 + 3] = 255;
+        }
+        if (!gif.addFrame(frame.data(), stride, errorOut)) {
+            gif.abort();
+            return false;
+        }
+    }
+    return gif.finish(errorOut);
 }

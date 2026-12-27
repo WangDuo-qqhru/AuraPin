@@ -68,12 +68,6 @@ private:
     QPushButton* m_trialCaptureBtn{ nullptr };
     QPushButton* m_openSettingsBtn{ nullptr };
 
-    // 主题预览卡片（Step 3）
-    QPushButton* m_themeLiquidDarkBtn{ nullptr };
-    QPushButton* m_themeLiquidLightBtn{ nullptr };
-    QPushButton* m_themeCyberBtn{ nullptr };
-    QPushButton* m_themeQuantumBtn{ nullptr };
-
     // 快捷设置开关
     QCheckBox* m_footerAutostartCheck{ nullptr };
     QCheckBox* m_pageAutostartCheck{ nullptr };

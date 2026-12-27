@@ -72,12 +72,6 @@ private:
     bool m_dragging{ false };
     QPoint m_dragOffset;
 
-    // Theme visual preview cards
-    QPushButton* m_themeLiquidDarkBtn{ nullptr };
-    QPushButton* m_themeLiquidLightBtn{ nullptr };
-    QPushButton* m_themeCyberBtn{ nullptr };
-    QPushButton* m_themeQuantumBtn{ nullptr };
-
     // Page 1: General & Appearance
     QCheckBox* m_startupCheck{ nullptr };
     QCheckBox* m_keepTrayCheck{ nullptr };

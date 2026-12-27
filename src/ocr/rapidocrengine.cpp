@@ -65,8 +65,8 @@ bool RapidOcrEngine::isEngineAvailable() const
 QVector<OcrLanguageProfile> RapidOcrEngine::availableProfiles() const
 {
     QVector<OcrLanguageProfile> profiles;
-    const QString cfgPath =
-      engineDirectory() + QStringLiteral("/models/configs.txt");
+    const QString modelsDir = engineDirectory() + QStringLiteral("/models");
+    const QString cfgPath = modelsDir + QStringLiteral("/configs.txt");
     QFile f(cfgPath);
     if (f.open(QIODevice::ReadOnly | QIODevice::Text)) {
         QTextStream in(&f);
@@ -77,6 +77,7 @@ QVector<OcrLanguageProfile> RapidOcrEngine::availableProfiles() const
                 lines.append(line);
             }
         }
+        const QDir dir(modelsDir);
         for (int i = 0; i + 4 < lines.size(); i += 5) {
             OcrLanguageProfile p;
             p.name = lines.at(i);
@@ -84,7 +85,12 @@ QVector<OcrLanguageProfile> RapidOcrEngine::availableProfiles() const
             p.cls = lines.at(i + 2);
             p.rec = lines.at(i + 3);
             p.keys = lines.at(i + 4);
-            profiles.append(p);
+            if (QFileInfo::exists(dir.filePath(p.det)) &&
+                QFileInfo::exists(dir.filePath(p.cls)) &&
+                QFileInfo::exists(dir.filePath(p.rec)) &&
+                QFileInfo::exists(dir.filePath(p.keys))) {
+                profiles.append(p);
+            }
         }
     }
 

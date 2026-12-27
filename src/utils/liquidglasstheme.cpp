@@ -119,31 +119,16 @@ void boxBlurVertical(const QImage& src, QImage& dst, int radius)
     }
 }
 
-void drawTacticalCornerMarks(QPainter& p,
-                             const QRectF& rect,
-                             qreal armLen,
-                             const QColor& color,
-                             qreal strokeWidth = 1.4)
+QString& cachedUiConfigPath()
 {
-    p.save();
-    p.setRenderHint(QPainter::Antialiasing, true);
-    p.setPen(QPen(color, strokeWidth, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
-    p.setBrush(Qt::NoBrush);
+    static QString s_cachedPath;
+    return s_cachedPath;
+}
 
-    const qreal l = rect.left() + 1.5;
-    const qreal t = rect.top() + 1.5;
-    const qreal r = rect.right() - 1.5;
-    const qreal b = rect.bottom() - 1.5;
-
-    p.drawPolyline(
-      QPolygonF({ QPointF(l, t + armLen), QPointF(l, t), QPointF(l + armLen, t) }));
-    p.drawPolyline(
-      QPolygonF({ QPointF(r - armLen, t), QPointF(r, t), QPointF(r, t + armLen) }));
-    p.drawPolyline(
-      QPolygonF({ QPointF(l, b - armLen), QPointF(l, b), QPointF(l + armLen, b) }));
-    p.drawPolyline(
-      QPolygonF({ QPointF(r - armLen, b), QPointF(r, b), QPointF(r, b - armLen) }));
-    p.restore();
+bool& themeCacheLoadedFlag()
+{
+    static bool s_loaded = false;
+    return s_loaded;
 }
 
 void drawLiquidGlassRim(QPainter& p,
@@ -160,8 +145,7 @@ void drawLiquidGlassRim(QPainter& p,
     const qreal innerRadius = std::max<qreal>(2.0, radius - 1.0);
     QLinearGradient specGrad(innerRect.topLeft(), innerRect.bottomRight());
     specGrad.setColorAt(0.0, pal.rimTop);
-    specGrad.setColorAt(0.36,
-                        QColor(255, 255, 255, pal.dark ? 45 : 115));
+    specGrad.setColorAt(0.36, QColor(255, 255, 255, 115));
     specGrad.setColorAt(0.72, pal.dispersionEdge);
     specGrad.setColorAt(1.0, pal.rimBottom);
     p.setPen(QPen(QBrush(specGrad), 1.15));
@@ -172,58 +156,6 @@ void drawLiquidGlassRim(QPainter& p,
     p.setPen(QPen(pal.outerBorder, 1.0));
     p.drawRoundedRect(outerRect, radius, radius);
     p.restore();
-}
-
-void drawNeonHoloRim(QPainter& p,
-                     const QRectF& rect,
-                     qreal radius,
-                     const LiquidGlass::Palette& pal)
-{
-    if (pal.isLiquid) {
-        drawLiquidGlassRim(p, rect, radius, pal);
-        return;
-    }
-    p.save();
-    p.setRenderHint(QPainter::Antialiasing, true);
-    p.setBrush(Qt::NoBrush);
-
-    // Inner diagonal holographic rim highlight (accent -> secondary)
-    const QRectF innerRect = rect.adjusted(1.0, 1.0, -1.0, -1.0);
-    const qreal innerRadius = std::max<qreal>(1.0, radius - 1.0);
-    QLinearGradient rimGrad(innerRect.topLeft(), innerRect.bottomRight());
-    rimGrad.setColorAt(0.0, pal.rimTop);
-    rimGrad.setColorAt(0.45,
-                       QColor(pal.accent.red(),
-                              pal.accent.green(),
-                              pal.accent.blue(),
-                              pal.dark ? 44 : 76));
-    rimGrad.setColorAt(1.0, pal.rimBottom);
-    p.setPen(QPen(QBrush(rimGrad), 1.0));
-    p.drawRoundedRect(innerRect, innerRadius, innerRadius);
-
-    // Outer razor border
-    const QRectF outerRect = rect.adjusted(0.5, 0.5, -0.5, -0.5);
-    p.setPen(QPen(pal.outerBorder, 1.0));
-    p.drawRoundedRect(outerRect, radius, radius);
-    p.restore();
-}
-
-QString& cachedUiConfigPath()
-{
-    static QString s_cachedPath;
-    return s_cachedPath;
-}
-
-bool& themeCacheLoadedFlag()
-{
-    static bool s_loaded = false;
-    return s_loaded;
-}
-
-LiquidGlass::ThemeMode& themeCacheValue()
-{
-    static LiquidGlass::ThemeMode s_mode = LiquidGlass::ThemeMode::LiquidDark;
-    return s_mode;
 }
 
 } // namespace
@@ -259,188 +191,68 @@ void invalidateThemeCache()
 
 ThemeMode currentThemeMode()
 {
-    if (themeCacheLoadedFlag()) {
-        return themeCacheValue();
-    }
-    QSettings s(uiConfigFilePath(), QSettings::IniFormat);
-    s.beginGroup(QStringLiteral("UI"));
-    const int val = s.value(QStringLiteral("theme"), 0).toInt();
-    s.endGroup();
-
-    ThemeMode mode = ThemeMode::LiquidDark;
-    if (val == static_cast<int>(ThemeMode::LiquidLight)) {
-        mode = ThemeMode::LiquidLight;
-    } else if (val == static_cast<int>(ThemeMode::CyberNeon)) {
-        mode = ThemeMode::CyberNeon;
-    } else if (val == static_cast<int>(ThemeMode::QuantumIndigo)) {
-        mode = ThemeMode::QuantumIndigo;
-    }
-    themeCacheValue() = mode;
     themeCacheLoadedFlag() = true;
-    return mode;
+    return ThemeMode::LiquidLight;
 }
 
-void setThemeMode(ThemeMode mode)
+void setThemeMode(ThemeMode)
 {
-    themeCacheValue() = mode;
     themeCacheLoadedFlag() = true;
-    QSettings s(uiConfigFilePath(), QSettings::IniFormat);
-    s.beginGroup(QStringLiteral("UI"));
-    s.setValue(QStringLiteral("theme"), static_cast<int>(mode));
-    s.endGroup();
 }
 
 bool isSystemDarkMode()
 {
-#ifdef Q_OS_WIN
-    QSettings reg(
-      QStringLiteral("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\"
-                     "CurrentVersion\\Themes\\Personalize"),
-      QSettings::NativeFormat);
-    return reg.value(QStringLiteral("AppsUseLightTheme"), 1).toInt() == 0;
-#else
-    return true;
-#endif
+    return false;
 }
 
 bool isDarkTheme()
 {
-    return currentThemeMode() != ThemeMode::LiquidLight;
+    return false;
 }
 
-Palette paletteForTheme(ThemeMode mode)
+Palette paletteForTheme(ThemeMode)
 {
     Palette p;
-    if (mode == ThemeMode::LiquidLight) {
-        // 通透液态玻璃（冷光水晶白）
-        p.dark = false;
-        p.isLiquid = true;
-        p.cornerRadius = 16.0;
-        p.canvasTint = QColor(246, 250, 255, 86);
-        p.glassTop = QColor(255, 255, 255, 178);
-        p.glassBottom = QColor(235, 244, 255, 142);
-        p.windowFillTop = QColor(250, 252, 255, 128);
-        p.windowFillBottom = QColor(234, 243, 255, 112);
-        p.cardBg = QColor(255, 255, 255, 128);
-        p.cardBorder = QColor(255, 255, 255, 210);
-        p.chamferLine = QColor(255, 255, 255, 235);
-        p.rimTop = QColor(255, 255, 255, 248);
-        p.rimBottom = QColor(125, 185, 255, 115);
-        p.specularArc = QColor(255, 255, 255, 115);
-        p.dispersionEdge = QColor(120, 195, 255, 90);
-        p.outerBorder = QColor(255, 255, 255, 195);
-        p.divider = QColor(0, 75, 155, 28);
-        p.textPrimary = QColor(0x0D, 0x18, 0x29);
-        p.textSecondary = QColor(0x49, 0x5D, 0x78);
-        p.accent = QColor(0x00, 0x7A, 0xFF);
-        p.accentHover = QColor(0x00, 0x62, 0xD6);
-        p.accentSecondary = QColor(0x7C, 0x3A, 0xED);
-        p.accentSoft = QColor(0, 122, 255, 34);
-        p.glowPrimary = QColor(120, 210, 255, 42);
-        p.glowSecondary = QColor(175, 145, 255, 32);
-        p.hudGridDot = QColor(0, 0, 0, 0);
-        p.hoverBg = QColor(255, 255, 255, 95);
-        p.pressedBg = QColor(0, 122, 255, 44);
-    } else if (mode == ThemeMode::QuantumIndigo) {
-        p.dark = true;
-        p.isLiquid = false;
-        p.cornerRadius = 12.0;
-        p.canvasTint = QColor(9, 12, 28, 142);
-        p.glassTop = QColor(16, 21, 44, 194);
-        p.glassBottom = QColor(8, 11, 26, 176);
-        p.windowFillTop = QColor(14, 19, 40, 152);
-        p.windowFillBottom = QColor(8, 11, 24, 146);
-        p.cardBg = QColor(18, 24, 52, 148);
-        p.cardBorder = QColor(92, 156, 255, 56);
-        p.chamferLine = QColor(92, 156, 255, 165);
-        p.rimTop = QColor(135, 190, 255, 160);
-        p.rimBottom = QColor(192, 132, 252, 62);
-        p.specularArc = QColor(135, 190, 255, 36);
-        p.dispersionEdge = QColor(192, 132, 252, 60);
-        p.outerBorder = QColor(92, 156, 255, 74);
-        p.divider = QColor(120, 165, 255, 36);
-        p.textPrimary = QColor(0xEE, 0xF4, 0xFF);
-        p.textSecondary = QColor(0x8F, 0x9E, 0xC0);
-        p.accent = QColor(0x5C, 0x9C, 0xFF);
-        p.accentHover = QColor(0x85, 0xB8, 0xFF);
-        p.accentSecondary = QColor(0xC0, 0x84, 0xFC);
-        p.accentSoft = QColor(92, 156, 255, 42);
-        p.glowPrimary = QColor(92, 156, 255, 44);
-        p.glowSecondary = QColor(192, 132, 252, 38);
-        p.hudGridDot = QColor(120, 165, 255, 22);
-        p.hoverBg = QColor(92, 156, 255, 24);
-        p.pressedBg = QColor(92, 156, 255, 48);
-    } else if (mode == ThemeMode::CyberNeon) {
-        p.dark = true;
-        p.isLiquid = false;
-        p.cornerRadius = 12.0;
-        p.canvasTint = QColor(7, 11, 22, 140);
-        p.glassTop = QColor(11, 17, 32, 192);
-        p.glassBottom = QColor(6, 10, 20, 172);
-        p.windowFillTop = QColor(9, 14, 28, 150);
-        p.windowFillBottom = QColor(5, 8, 18, 144);
-        p.cardBg = QColor(12, 20, 38, 146);
-        p.cardBorder = QColor(0, 240, 255, 52);
-        p.chamferLine = QColor(0, 240, 255, 175);
-        p.rimTop = QColor(0, 240, 255, 165);
-        p.rimBottom = QColor(176, 38, 255, 62);
-        p.specularArc = QColor(0, 240, 255, 36);
-        p.dispersionEdge = QColor(176, 38, 255, 60);
-        p.outerBorder = QColor(0, 240, 255, 72);
-        p.divider = QColor(0, 240, 255, 34);
-        p.textPrimary = QColor(0xE8, 0xF6, 0xFF);
-        p.textSecondary = QColor(0x85, 0x99, 0xB8);
-        p.accent = QColor(0x00, 0xF0, 0xFF);
-        p.accentHover = QColor(0x5C, 0xF7, 0xFF);
-        p.accentSecondary = QColor(0xB0, 0x26, 0xFF);
-        p.accentSoft = QColor(0, 240, 255, 36);
-        p.glowPrimary = QColor(0, 240, 255, 44);
-        p.glowSecondary = QColor(176, 38, 255, 34);
-        p.hudGridDot = QColor(0, 240, 255, 22);
-        p.hoverBg = QColor(0, 240, 255, 22);
-        p.pressedBg = QColor(0, 240, 255, 46);
-    } else {
-        // LiquidDark (默认)：深邃液态玻璃 —— 低不透明烟熏蓝黑 + 高透 Win11 Acrylic + 镜面水滴高光
-        p.dark = true;
-        p.isLiquid = true;
-        p.cornerRadius = 16.0;
-        p.canvasTint = QColor(14, 20, 34, 102);
-        p.glassTop = QColor(36, 48, 72, 148);
-        p.glassBottom = QColor(16, 22, 38, 134);
-        p.windowFillTop = QColor(24, 34, 54, 128);
-        p.windowFillBottom = QColor(12, 18, 30, 118);
-        p.cardBg = QColor(255, 255, 255, 22);
-        p.cardBorder = QColor(255, 255, 255, 58);
-        p.chamferLine = QColor(255, 255, 255, 118);
-        p.rimTop = QColor(255, 255, 255, 195);
-        p.rimBottom = QColor(120, 210, 255, 110);
-        p.specularArc = QColor(255, 255, 255, 42);
-        p.dispersionEdge = QColor(130, 220, 255, 78);
-        p.outerBorder = QColor(255, 255, 255, 72);
-        p.divider = QColor(255, 255, 255, 34);
-        p.textPrimary = QColor(0xF5, 0xF9, 0xFF);
-        p.textSecondary = QColor(0xB4, 0xC6, 0xDE);
-        p.accent = QColor(0x56, 0xC8, 0xFF);
-        p.accentHover = QColor(0x7E, 0xD6, 0xFF);
-        p.accentSecondary = QColor(0xA7, 0x8B, 0xFA);
-        p.accentSoft = QColor(86, 200, 255, 44);
-        p.glowPrimary = QColor(96, 205, 255, 34);
-        p.glowSecondary = QColor(167, 139, 250, 28);
-        p.hudGridDot = QColor(0, 0, 0, 0);
-        p.hoverBg = QColor(255, 255, 255, 34);
-        p.pressedBg = QColor(86, 200, 255, 62);
-    }
+    // 通透液态玻璃（冷光水晶白）
+    p.dark = false;
+    p.isLiquid = true;
+    p.cornerRadius = 16.0;
+    p.canvasTint = QColor(246, 250, 255, 86);
+    p.glassTop = QColor(255, 255, 255, 178);
+    p.glassBottom = QColor(235, 244, 255, 142);
+    p.windowFillTop = QColor(250, 252, 255, 128);
+    p.windowFillBottom = QColor(234, 243, 255, 112);
+    p.cardBg = QColor(255, 255, 255, 128);
+    p.cardBorder = QColor(255, 255, 255, 210);
+    p.chamferLine = QColor(255, 255, 255, 235);
+    p.rimTop = QColor(255, 255, 255, 248);
+    p.rimBottom = QColor(125, 185, 255, 115);
+    p.specularArc = QColor(255, 255, 255, 115);
+    p.dispersionEdge = QColor(120, 195, 255, 90);
+    p.outerBorder = QColor(255, 255, 255, 195);
+    p.divider = QColor(0, 75, 155, 28);
+    p.textPrimary = QColor(0x0D, 0x18, 0x29);
+    p.textSecondary = QColor(0x49, 0x5D, 0x78);
+    p.accent = QColor(0x00, 0x7A, 0xFF);
+    p.accentHover = QColor(0x00, 0x62, 0xD6);
+    p.accentSecondary = QColor(0x7C, 0x3A, 0xED);
+    p.accentSoft = QColor(0, 122, 255, 34);
+    p.glowPrimary = QColor(120, 210, 255, 42);
+    p.glowSecondary = QColor(175, 145, 255, 32);
+    p.hudGridDot = QColor(0, 0, 0, 0);
+    p.hoverBg = QColor(255, 255, 255, 95);
+    p.pressedBg = QColor(0, 122, 255, 44);
     return p;
 }
 
-Palette paletteFor(bool dark)
+Palette paletteFor(bool)
 {
-    return paletteForTheme(dark ? ThemeMode::LiquidDark : ThemeMode::LiquidLight);
+    return paletteForTheme(ThemeMode::LiquidLight);
 }
 
 Palette currentPalette()
 {
-    return paletteForTheme(currentThemeMode());
+    return paletteForTheme(ThemeMode::LiquidLight);
 }
 
 QPainterPath chamferedRectPath(const QRectF& rect, qreal bevel)
@@ -569,8 +381,8 @@ void paintFrostedPanel(QPainter& p,
 
     p.restore();
 
-    // 4. Specular liquid or neon rim & crisp hairline outline
-    drawNeonHoloRim(p, localRect, effRadius, pal);
+    // 4. Specular liquid glass rim & crisp hairline outline
+    drawLiquidGlassRim(p, localRect, effRadius, pal);
 }
 
 void paintGlassWindowShell(QPainter& p,
@@ -645,11 +457,8 @@ void paintGlassWindowShell(QPainter& p,
 
     p.restore();
 
-    // 4. Outer liquid crystal or neon rim
-    drawNeonHoloRim(p, rect, effRadius, pal);
-    if (!pal.isLiquid && effRadius <= 2.0) {
-        drawTacticalCornerMarks(p, rect, 11.0, pal.accent, 1.5);
-    }
+    // 4. Outer liquid crystal rim
+    drawLiquidGlassRim(p, rect, effRadius, pal);
 }
 
 void paintCyberCard(QPainter& p,

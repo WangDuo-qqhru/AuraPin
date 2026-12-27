@@ -3,6 +3,13 @@
 本项目遵循 [语义化版本 (SemVer)](https://semver.org/lang/zh-CN/) 与 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 规范。
 **版本保留策略**：每次功能更新均递增版本号，并在 `release/` 目录与 Git Tag 中完整保留历代历史版本安装包。
 
+## [2.1.0] - 2026-12-27
+
+### 架构重构与极致瘦身 (Native Recording, Single Theme & Slim Bundle)
+- **原生录屏引擎重构（彻底移除 105 MB FFmpeg）**：新增纯 C++ `NativeGifEncoder`（256 色调色板 + 4×4 Bayer 抖动 + 帧间脏矩形差分 + 标准 LZW GIF89a 流式编码）与基于 Windows 原生 Media Foundation (`IMFSinkWriter` H.264 硬编优先 + 软编回退) 的 `ScreenRecorder`，MP4/GIF 录制开箱即用且零外部视频进程依赖。
+- **主题精简为唯一「通透液态玻璃 (`LiquidLight`)」**：移除暗色与赛博 HUD 等冗余配色分支，全局固定采用通透冷白液态玻璃 + Win11 DWM Acrylic；同步精简偏好设置外观页与首次启动引导第 3 步页面，兼容读取旧配置自动归一化。
+- **清理原版旧内核死代码 & 精简运行时部署**：移除 12 组已废弃原版配置页源码（完整保留全部截图标注工具与 Linux 打包骨架）；打包部署自动剔除无用的 `opengl32sw.dll`、`dxcompiler.dll`、`dxil.dll`、冷门翻译与图像插件，OCR 默认仅内置 PP-OCRv4 中英文核心模型（保留 `-BundleAllOcrModels` 全语种开关），单文件安装包体积由 `118.55 MB` 压降至 100 MB 以内。
+
 ## [2.0.2] - 2026-12-18
 
 ### 仓库工程化与开源体验优化 (CI, Templates & Metadata)

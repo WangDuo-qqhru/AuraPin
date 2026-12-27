@@ -11,7 +11,6 @@
 
 #include "capturewidget.h"
 #include "config/cacheutils.h"
-#include "config/generalconf.h"
 #include "core/flameshot.h"
 #include "core/flameshotdaemon.h"
 #include "core/qguiappcurrentscreen.h"
@@ -823,8 +822,17 @@ void CaptureWidget::paintEvent(QPaintEvent* paintEvent)
     if (!painter.isActive()) {
         return;
     }
-    GeneralConf::xywh_position position =
-      static_cast<GeneralConf::xywh_position>(m_config.showSelectionGeometry());
+    enum XywhPosition
+    {
+        xywh_none = 0,
+        xywh_top_left = 1,
+        xywh_bottom_left = 2,
+        xywh_top_right = 3,
+        xywh_bottom_right = 4,
+        xywh_center = 5
+    };
+    XywhPosition position =
+      static_cast<XywhPosition>(m_config.showSelectionGeometry());
     /* QPainter::save and restore is somewhat costly so we try to guess
        if we need to do it here. What that means is that if you add
        anything to the paintEvent and want to save/restore you should
@@ -865,23 +873,23 @@ void CaptureWidget::paintEvent(QPaintEvent* paintEvent)
         // Move these to header
 
         switch (position) {
-            case GeneralConf::xywh_top_left:
+            case xywh_top_left:
                 x0 = selection.left();
                 y0 = selection.top();
                 break;
-            case GeneralConf::xywh_bottom_left:
+            case xywh_bottom_left:
                 x0 = selection.left();
                 y0 = selection.bottom() - xybox.height();
                 break;
-            case GeneralConf::xywh_top_right:
+            case xywh_top_right:
                 x0 = selection.right() - xybox.width();
                 y0 = selection.top();
                 break;
-            case GeneralConf::xywh_bottom_right:
+            case xywh_bottom_right:
                 x0 = selection.right() - xybox.width();
                 y0 = selection.bottom() - xybox.height();
                 break;
-            case GeneralConf::xywh_center:
+            case xywh_center:
             default:
                 x0 = selection.left() + (selection.width() - xybox.width()) / 2;
                 y0 =
