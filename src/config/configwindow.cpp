@@ -627,6 +627,7 @@ QWidget* ConfigWindow::buildGeneralPage()
     m_extCombo = new QComboBox(saveCard);
     m_extCombo->addItems(
       { QStringLiteral("png"), QStringLiteral("jpg"), QStringLiteral("webp"), QStringLiteral("bmp") });
+    LiquidGlass::styleComboBox(m_extCombo);
     connect(m_extCombo,
             &QComboBox::currentTextChanged,
             this,
@@ -1004,6 +1005,7 @@ QWidget* ConfigWindow::buildOcrPage()
     for (const auto& prof : probe.availableProfiles()) {
         m_ocrLangCombo->addItem(prof.name);
     }
+    LiquidGlass::styleComboBox(m_ocrLangCombo);
     connect(m_ocrLangCombo,
             &QComboBox::currentTextChanged,
             this,
@@ -1027,6 +1029,7 @@ QWidget* ConfigWindow::buildOcrPage()
     m_ocrLayoutCombo->addItems({ QStringLiteral("保留原有换行"),
                                  QStringLiteral("智能合并段落"),
                                  QStringLiteral("去除多余空格") });
+    LiquidGlass::styleComboBox(m_ocrLayoutCombo);
     connect(m_ocrLayoutCombo,
             qOverload<int>(&QComboBox::currentIndexChanged),
             this,
@@ -1877,12 +1880,8 @@ void ConfigWindow::applyTheme()
         : (pal.dark ? QStringLiteral("rgba(4, 8, 18, 105)")
                     : QStringLiteral("rgba(255, 255, 255, 92)"));
     const QString cardBorder = pal.cardBorder.name(QColor::HexArgb);
-    const QString inputBg =
-      pal.isLiquid
-        ? (pal.dark ? QStringLiteral("rgba(255, 255, 255, 22)")
-                    : QStringLiteral("rgba(255, 255, 255, 185)"))
-        : (pal.dark ? QStringLiteral("rgba(5, 9, 20, 175)")
-                    : QStringLiteral("rgba(255, 255, 255, 210)"));
+    const QString inputBg = QStringLiteral("rgba(255, 255, 255, 205)");
+    const QString inputBorder = QStringLiteral("rgba(15, 45, 95, 36)");
     const QString divider = pal.divider.name(QColor::HexArgb);
     const QString text = pal.textPrimary.name();
     const QString muted = pal.textSecondary.name();
@@ -1936,12 +1935,13 @@ void ConfigWindow::applyTheme()
         "font-family: 'Consolas', 'Microsoft YaHei UI'; font-size: 12px; "
         "font-weight: 700; }"
         "QLineEdit, QSpinBox, QComboBox, QKeySequenceEdit { background: %10; color: %3; "
-        "border: 1px solid %8; border-radius: 8px; padding: 5px 10px; "
+        "border: 1px solid rgba(15, 45, 95, 36); border-radius: 8px; padding: 5px 10px; "
         "font-family: 'Microsoft YaHei UI'; font-size: 12.5px; }"
         "QLineEdit:focus, QSpinBox:focus, QComboBox:focus, QKeySequenceEdit:focus { border-color: %7; }"
-        "QComboBox QAbstractItemView { background: %11; color: %3; "
-        "selection-background-color: %6; selection-color: %7; border: 1px solid %8; "
-        "border-radius: 6px; padding: 3px; }"
+        "QComboBox::drop-down { border: none; width: 22px; }"
+        "QComboBox QAbstractItemView { background-color: #F8FBFF; color: %3; "
+        "selection-background-color: %6; selection-color: %7; "
+        "border: 1px solid rgba(15, 45, 95, 40); padding: 3px; }"
         "QSlider::groove:horizontal { height: 5px; border-radius: 2.5px; "
         "background: %12; }"
         "QSlider::sub-page:horizontal { height: 5px; border-radius: 2.5px; "

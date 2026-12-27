@@ -399,12 +399,12 @@ void OcrResultDialog::setupUi()
         "QPlainTextEdit { border: none; background: transparent; color: %1; "
         "font-family: 'Microsoft YaHei UI', 'Segoe UI', sans-serif; "
         "font-size: 14px; selection-background-color: %4; }"
-        "QComboBox { border: 1px solid %5; border-radius: 7px; "
-        "padding: 4px 10px; background: %6; color: %1; min-width: 124px; }"
+        "QComboBox { border: 1px solid rgba(15, 45, 95, 36); border-radius: 7px; "
+        "padding: 4px 10px; background: rgba(255, 255, 255, 210); color: %1; min-width: 124px; }"
         "QComboBox:hover { border-color: %7; }"
-        "QComboBox QAbstractItemView { background: %8; color: %1; "
-        "selection-background-color: %4; selection-color: %7; border: 1px solid %5; "
-        "border-radius: 6px; padding: 3px; }")
+        "QComboBox QAbstractItemView { background-color: #F8FBFF; color: %1; "
+        "selection-background-color: %4; selection-color: %7; border: 1px solid rgba(15, 45, 95, 40); "
+        "padding: 3px; }")
         .arg(text,
              hoverBg,
              pressBg,
@@ -735,6 +735,7 @@ void OcrResultDialog::setupUi()
       QStringLiteral("color: %1; font-size: 12.5px;").arg(muted));
 
     m_languageCombo = new QComboBox(bottomBar);
+    LiquidGlass::styleComboBox(m_languageCombo);
     if (m_engine) {
         const auto profiles = m_engine->availableProfiles();
         for (const auto& p : profiles) {

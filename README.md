@@ -166,6 +166,7 @@ AuraPin/
 
 | 版本 | 发布日期 | 核心变更摘要 | 安装包产物 |
 | --- | --- | --- | --- |
+| **v2.1.2** | 2026-12-27 | **UI 修复与吸附再升级**：彻底修复 Windows 深色模式下下拉选项黑底黑字问题；新增 2K/4K 浅灰细边卡片视觉吸附、顶栏/侧栏分块视口与光标 `ElementFromPoint` 深层控件穿透 | `release/AuraPin-Setup-2.1.2.exe` |
 | **v2.1.1** | 2026-12-27 | **智能吸附引擎升级**：支持浏览器/软件纯内容视口（扣掉顶栏/地址栏）精准吸附、UIA 容器优先级队列深层采集、以及无结构化控件时自动融合局部视觉卡片 | `release/AuraPin-Setup-2.1.1.exe` |
 | **v2.1.0** | 2026-12-27 | **原生录屏重构与极致瘦身**：Windows 原生 Media Foundation (H.264) + 内置 GIF89a 编码器替换 FFmpeg；主题精简为唯一「通透液态玻璃」；清理旧配置死代码与无用渲染 DLL，OCR 默认内置 PP-OCRv4 中英模型 | `release/AuraPin-Setup-2.1.0.exe` |
 | **v2.0.2** | 2026-12-18 | **开源仓库治理与 Linux 预研骨架**：重构 `.github/workflows/ci.yml`（Windows 自动单测/构建 + Ubuntu Linux 预览构建），定制 AuraPin 双语 Issue 模板，更新 CMake / NSIS 主页链接并保留全套 Linux 打包骨架 | `release/AuraPin-Setup-2.0.2.exe` |
@@ -203,7 +204,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\run-tests.ps1
 powershell -ExecutionPolicy Bypass -File .\scripts\build-installer.ps1 -Reconfigure
 
 # 3. 升级版本号并发版（自动更新 VERSION、跑单测、重打包、汇总 SHA256SUMS.txt，可选提交与打 Tag）
-powershell -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Version 2.1.1 -Commit -Tag
+powershell -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Version 2.1.2 -Commit -Tag
 
 # 4. 调试或重看首次启动引导向导
 .\dist\AuraPin.exe --welcome
@@ -218,6 +219,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Version 2.1.1 -C
 ---
 
 ## 开源许可、衍生声明与致谢
+
+- **安装提示（Windows SmartScreen）**：个人免费开源安装包未购买商业代码签名证书，首次从 GitHub 下载运行若出现「Windows 已保护你的电脑」提示，可核对 `release/SHA256SUMS.txt` 校验值后点击「更多信息 -> 仍要运行」。
 
 - **开源协议**：本项目遵循 **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)** 开源，完整条款见 [LICENSE](LICENSE)。
 - **衍生与商标声明**：AuraPin（极光贴图）是基于开源项目 [Flameshot](https://github.com/flameshot-org/flameshot)（Copyright © 2017-2026 Alejandro Sirgo Rica & Contributors）于 2026 年进行深度功能定制与界面重绘的**独立衍生版本**，并非 Flameshot 官方发行版；详见 [NOTICE](NOTICE)。

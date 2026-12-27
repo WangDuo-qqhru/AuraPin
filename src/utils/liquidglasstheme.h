@@ -10,6 +10,7 @@
 #include <QSize>
 #include <QString>
 
+class QComboBox;
 class QPainter;
 class QWidget;
 
@@ -107,6 +108,8 @@ void paintCyberCard(QPainter& p,
                     qreal bevel = 10.0);
 
 void applyWin11Backdrop(QWidget* w, bool dark, bool acrylic = true);
+
+void styleComboBox(QComboBox* combo);
 
 QString menuStyleSheet(const Palette& pal);
 

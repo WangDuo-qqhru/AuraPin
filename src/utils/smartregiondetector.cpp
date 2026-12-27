@@ -191,6 +191,12 @@ BOOL CALLBACK enumWindowProc(HWND hwnd, LPARAM lParam)
         return TRUE;
     }
 
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid == GetCurrentProcessId()) {
+        return TRUE;
+    }
+
     LONG_PTR exStyle = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
     if ((exStyle & WS_EX_LAYERED) && (exStyle & WS_EX_TRANSPARENT)) {
         return TRUE;
@@ -564,6 +570,72 @@ void SmartRegionDetector::captureDesktopWindows()
         m_windows.append(std::move(info));
     }
 
+    // 针对启动截图瞬间的鼠标位置，利用 ElementFromPoint 沿祖先链穿透激活深层网页/DOM 控件
+    if (m_uia && !m_windows.isEmpty()) {
+        POINT pt{};
+        if (GetCursorPos(&pt)) {
+            WindowInfo* hitWin = nullptr;
+            for (auto& w : m_windows) {
+                if (w.physicalRect.contains(pt.x, pt.y)) {
+                    hitWin = &w;
+                    break;
+                }
+            }
+            if (hitWin) {
+                auto* uia = static_cast<IUIAutomation*>(m_uia);
+                IUIAutomationElement* ptElem = nullptr;
+                IUIAutomationTreeWalker* walker = nullptr;
+                if (SUCCEEDED(uia->ElementFromPoint(pt, &ptElem)) && ptElem &&
+                    SUCCEEDED(uia->get_ControlViewWalker(&walker)) && walker) {
+                    IUIAutomationElement* cur = ptElem;
+                    for (int hop = 0; hop < 14 && cur; ++hop) {
+                        BOOL isOff = FALSE;
+                        cur->get_CurrentIsOffscreen(&isOff);
+                        RECT br{};
+                        if (!isOff &&
+                            SUCCEEDED(cur->get_CurrentBoundingRectangle(&br))) {
+                            QRect r(br.left,
+                                    br.top,
+                                    br.right - br.left,
+                                    br.bottom - br.top);
+                            r = r.intersected(hitWin->physicalRect);
+                            if (r.width() >= 12 && r.height() >= 12 &&
+                                isDistinctSubRegion(r, hitWin->physicalRect)) {
+                                bool dup = false;
+                                for (const QRect& existing :
+                                     hitWin->cachedPhysicalControls) {
+                                    if (isSimilarRect(existing, r, 4)) {
+                                        dup = true;
+                                        break;
+                                    }
+                                }
+                                if (!dup) {
+                                    hitWin->cachedPhysicalControls.append(r);
+                                }
+                            }
+                        }
+                        IUIAutomationElement* parent = nullptr;
+                        if (FAILED(walker->GetParentElement(cur, &parent)) ||
+                            !parent) {
+                            cur->Release();
+                            break;
+                        }
+                        cur->Release();
+                        cur = parent;
+                    }
+                    walker->Release();
+                } else {
+                    if (ptElem) {
+                        ptElem->Release();
+                    }
+                    if (walker) {
+                        walker->Release();
+                    }
+                }
+            }
+        }
+    }
+
     if (cacheReq) {
         cacheReq->Release();
     }
@@ -596,17 +668,23 @@ void SmartRegionDetector::setScreenshotImage(const QImage& rgb32Image,
                               qRound(m_image.height() / m_dpr));
 
     for (auto& w : m_windows) {
-        w.logicalRect =
-          physicalToLogical(w.physicalRect).intersected(boundsLogical);
-        w.cachedLogicalControls.clear();
+        if (!w.physicalRect.isEmpty()) {
+            w.logicalRect =
+              physicalToLogical(w.physicalRect).intersected(boundsLogical);
+            w.cachedLogicalControls.clear();
+        } else {
+            w.logicalRect = w.logicalRect.intersected(boundsLogical);
+        }
         if (w.logicalRect.width() < 12 || w.logicalRect.height() < 12) {
             continue;
         }
-        w.cachedLogicalControls.reserve(w.cachedPhysicalControls.size());
-        for (const QRect& cr : w.cachedPhysicalControls) {
-            QRect cl = physicalToLogical(cr).intersected(w.logicalRect);
-            if (cl.width() >= 12 && cl.height() >= 12) {
-                w.cachedLogicalControls.append(cl);
+        if (!w.cachedPhysicalControls.isEmpty()) {
+            w.cachedLogicalControls.reserve(w.cachedPhysicalControls.size());
+            for (const QRect& cr : w.cachedPhysicalControls) {
+                QRect cl = physicalToLogical(cr).intersected(w.logicalRect);
+                if (cl.width() >= 12 && cl.height() >= 12) {
+                    w.cachedLogicalControls.append(cl);
+                }
             }
         }
 
@@ -634,6 +712,67 @@ void SmartRegionDetector::setScreenshotImage(const QImage& rgb32Image,
                     }
                     if (!dup) {
                         w.cachedLogicalControls.append(vpLog);
+                    }
+                }
+
+                // 在纯内容视口内再检测一次左侧导航栏与右侧主工作区分界线（如 VS Code/微信/设置）
+                if (vpImg.width() >= 560 && vpImg.height() >= 300) {
+                    const int sX0 = vpImg.left() + 120;
+                    const int sX1 = std::min(
+                      vpImg.right() - 240,
+                      vpImg.left() + std::min(380, vpImg.width() * 42 / 100));
+                    if (sX1 > sX0) {
+                        const int y0 = vpImg.top() + 8;
+                        const int y1 = vpImg.bottom() - 8;
+                        const int stepY = std::max(1, (y1 - y0) / 100);
+                        int samples = 0;
+                        for (int y = y0; y <= y1; y += stepY) {
+                            ++samples;
+                        }
+                        const int minVH = std::max(10, qRound(samples * 0.78));
+                        int bestSplitX = -1;
+                        for (int x = sX0; x <= sX1; ++x) {
+                            int hits = 0;
+                            for (int y = y0; y <= y1; y += stepY) {
+                                const QRgb* line = reinterpret_cast<const QRgb*>(
+                                  m_image.constScanLine(y));
+                                if (maxRgbDiff(line[x], line[x - 1]) >= 10) {
+                                    ++hits;
+                                }
+                            }
+                            if (hits >= minVH) {
+                                bestSplitX = x;
+                                break;
+                            }
+                        }
+                        if (bestSplitX > 0) {
+                            const QRect sideLog =
+                              QRect(qRound(vpImg.left() / m_dpr),
+                                    qRound(vpImg.top() / m_dpr),
+                                    std::max(1, qRound((bestSplitX - vpImg.left()) / m_dpr)),
+                                    std::max(1, qRound(vpImg.height() / m_dpr)))
+                                .intersected(w.logicalRect);
+                            const QRect mainLog =
+                              QRect(qRound(bestSplitX / m_dpr),
+                                    qRound(vpImg.top() / m_dpr),
+                                    std::max(1, qRound((vpImg.right() - bestSplitX + 1) / m_dpr)),
+                                    std::max(1, qRound(vpImg.height() / m_dpr)))
+                                .intersected(w.logicalRect);
+                            for (const QRect& splitRect : { sideLog, mainLog }) {
+                                if (isDistinctSubRegion(splitRect, w.logicalRect)) {
+                                    bool dupSplit = false;
+                                    for (const QRect& ex : w.cachedLogicalControls) {
+                                        if (isSimilarRect(ex, splitRect, 8)) {
+                                            dupSplit = true;
+                                            break;
+                                        }
+                                    }
+                                    if (!dupSplit) {
+                                        w.cachedLogicalControls.append(splitRect);
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -964,9 +1103,8 @@ QRect SmartRegionDetector::detectVisualRegionAt(const QImage& rawImg,
     const int H = img.height();
     const int cx = imgPos.x();
     const int cy = imgPos.y();
-    constexpr int kRadius = 600;
-    constexpr int kEdgeDiff = 18;
-    constexpr int kBgDiff = 16;
+    // 动态射线半径适配 2K/4K 屏宽幅卡片与长文本框
+    const int kRadius = std::clamp(std::max(W, H) * 3 / 4, 600, 1600);
 
     const QRect roi =
       QRect(cx - kRadius, cy - kRadius, kRadius * 2, kRadius * 2)
@@ -985,31 +1123,83 @@ QRect SmartRegionDetector::detectVisualRegionAt(const QImage& rawImg,
         }
     }
 
-    auto rayStopDistance = [&](int dx, int dy, int maxDist) -> int {
-        int x = cx;
-        int y = cy;
-        for (int step = 1; step <= maxDist; ++step) {
-            x += dx;
-            y += dy;
-            if (x < roi.left() || x > roi.right() || y < roi.top() ||
-                y > roi.bottom()) {
-                return maxDist;
-            }
-            const QRgb* line =
-              reinterpret_cast<const QRgb*>(img.constScanLine(y));
-            const QRgb* prevLine =
-              reinterpret_cast<const QRgb*>(img.constScanLine(y - dy));
-            QRgb cur = line[x];
-            QRgb prev = prevLine[x - dx];
-            if (maxRgbDiff(cur, seedColor) > kBgDiff &&
-                maxRgbDiff(cur, prev) > kEdgeDiff) {
-                return step - 1;
-            }
+    auto hasContinuousBorders = [&](const QRect& c, int minEdgeDiff) -> bool {
+        if (c.width() < 20 || c.height() < 20) {
+            return false;
         }
-        return maxDist;
+        auto checkH = [&](int yIn, int yOut) -> bool {
+            if (yIn < 0 || yIn >= H || yOut < 0 || yOut >= H) {
+                return false;
+            }
+            const QRgb* inLine =
+              reinterpret_cast<const QRgb*>(img.constScanLine(yIn));
+            const QRgb* outLine =
+              reinterpret_cast<const QRgb*>(img.constScanLine(yOut));
+            const int step = std::max(1, c.width() / 40);
+            int total = 0;
+            int hits = 0;
+            for (int x = c.left() + 2; x <= c.right() - 2; x += step) {
+                ++total;
+                if (maxRgbDiff(inLine[x], outLine[x]) >= minEdgeDiff) {
+                    ++hits;
+                }
+            }
+            return total > 0 && hits * 100 >= total * 55;
+        };
+        auto checkV = [&](int xIn, int xOut) -> bool {
+            if (xIn < 0 || xIn >= W || xOut < 0 || xOut >= W) {
+                return false;
+            }
+            const int step = std::max(1, c.height() / 40);
+            int total = 0;
+            int hits = 0;
+            for (int y = c.top() + 2; y <= c.bottom() - 2; y += step) {
+                const QRgb* line =
+                  reinterpret_cast<const QRgb*>(img.constScanLine(y));
+                ++total;
+                if (maxRgbDiff(line[xIn], line[xOut]) >= minEdgeDiff) {
+                    ++hits;
+                }
+            }
+            return total > 0 && hits * 100 >= total * 55;
+        };
+        // 核验内侧与外侧（允许 1-2px 边框厚度）是否存在连续闭合色差
+        const bool topOk =
+          checkH(c.top(), c.top() - 2) || checkH(c.top() + 2, c.top() - 1);
+        const bool botOk =
+          checkH(c.bottom(), c.bottom() + 2) || checkH(c.bottom() - 2, c.bottom() + 1);
+        const bool leftOk =
+          checkV(c.left(), c.left() - 2) || checkV(c.left() + 2, c.left() - 1);
+        const bool rightOk =
+          checkV(c.right(), c.right() + 2) || checkV(c.right() - 2, c.right() + 1);
+        return topOk && botOk && leftOk && rightOk;
     };
 
-    if (localMaxVar <= 22) {
+    auto runRayBox = [&](int bgDiff, int edgeDiff, bool verifyContinuity) -> QRect {
+        auto rayStopDistance = [&](int dx, int dy, int maxDist) -> int {
+            int x = cx;
+            int y = cy;
+            for (int step = 1; step <= maxDist; ++step) {
+                x += dx;
+                y += dy;
+                if (x < roi.left() || x > roi.right() || y < roi.top() ||
+                    y > roi.bottom()) {
+                    return maxDist;
+                }
+                const QRgb* line =
+                  reinterpret_cast<const QRgb*>(img.constScanLine(y));
+                const QRgb* prevLine =
+                  reinterpret_cast<const QRgb*>(img.constScanLine(y - dy));
+                QRgb cur = line[x];
+                QRgb prev = prevLine[x - dx];
+                if (maxRgbDiff(cur, seedColor) > bgDiff &&
+                    maxRgbDiff(cur, prev) > edgeDiff) {
+                    return step - 1;
+                }
+            }
+            return maxDist;
+        };
+
         auto scanSide = [&](bool horizontal, int dir) -> int {
             QVector<int> stops;
             for (int off : { -24, -12, -4, 0, 4, 12, 24 }) {
@@ -1019,7 +1209,7 @@ QRect SmartRegionDetector::detectVisualRegionAt(const QImage& rawImg,
                   horizontal ? qBound(roi.top(), cy + off, roi.bottom()) : cy;
                 const QRgb* sline =
                   reinterpret_cast<const QRgb*>(img.constScanLine(sy));
-                if (maxRgbDiff(sline[sx], seedColor) > kBgDiff) {
+                if (maxRgbDiff(sline[sx], seedColor) > bgDiff) {
                     continue;
                 }
                 int dist = kRadius;
@@ -1039,8 +1229,8 @@ QRect SmartRegionDetector::detectVisualRegionAt(const QImage& rawImg,
                       reinterpret_cast<const QRgb*>(img.constScanLine(y))[x];
                     const QRgb prev = reinterpret_cast<const QRgb*>(
                       img.constScanLine(y - dy))[x - dx];
-                    if (maxRgbDiff(cur, seedColor) > kBgDiff &&
-                        maxRgbDiff(cur, prev) > kEdgeDiff) {
+                    if (maxRgbDiff(cur, seedColor) > bgDiff &&
+                        maxRgbDiff(cur, prev) > edgeDiff) {
                         dist = step - 1;
                         break;
                     }
@@ -1055,12 +1245,11 @@ QRect SmartRegionDetector::detectVisualRegionAt(const QImage& rawImg,
             return stops[std::min<int>(stops.size() - 1, (stops.size() * 3) / 4)];
         };
 
-        int dLeft = scanSide(true, -1);
-        int dRight = scanSide(true, 1);
-        int dTop = scanSide(false, -1);
-        int dBottom = scanSide(false, 1);
+        const int dLeft = scanSide(true, -1);
+        const int dRight = scanSide(true, 1);
+        const int dTop = scanSide(false, -1);
+        const int dBottom = scanSide(false, 1);
 
-        // Require all 4 sides to hit a genuine visual boundary inside ROI
         if (dLeft < kRadius - 2 && dRight < kRadius - 2 &&
             dTop < kRadius - 2 && dBottom < kRadius - 2) {
             QRect candidate(QPoint(cx - dLeft, cy - dTop),
@@ -1069,10 +1258,30 @@ QRect SmartRegionDetector::detectVisualRegionAt(const QImage& rawImg,
             if (candidate.width() >= 20 && candidate.height() >= 20 &&
                 candidate.width() < W * 92 / 100 &&
                 candidate.height() < H * 92 / 100) {
-                return candidate;
+                if (!verifyContinuity || hasContinuousBorders(candidate, bgDiff)) {
+                    return candidate;
+                }
+            }
+        }
+        return {};
+    };
+
+    if (localMaxVar <= 22) {
+        // 第 1 轮：标准对比度扫描
+        const QRect stdRect = runRayBox(16, 18, false);
+        if (!stdRect.isEmpty()) {
+            return stdRect;
+        }
+        // 第 2 轮：光标周围颜色极均匀时，低对比度浅灰细边扫描 + 四边连续性核验
+        if (localMaxVar <= 10) {
+            const QRect subtleRect = runRayBox(7, 9, true);
+            if (!subtleRect.isEmpty()) {
+                return subtleRect;
             }
         }
     }
+
+    constexpr int kEdgeDiff = 18;
 
     auto findStrongLine = [&](bool horizontal, int dir) -> int {
         int probeHalf = 80;
@@ -1171,7 +1380,7 @@ QRect SmartRegionDetector::detectContentViewport(const QImage& rawImg,
 
     const int yMin = wr.top() + 28;
     const int yMax =
-      std::min(wr.bottom() - 140, wr.top() + std::min(180, wr.height() / 3));
+      std::min(wr.bottom() - 140, wr.top() + std::min(220, wr.height() / 3));
     if (yMax <= yMin) {
         return {};
     }

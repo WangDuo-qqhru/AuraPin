@@ -194,6 +194,57 @@ private slots:
         QVERIFY(!onBlank.isEmpty());
         QCOMPARE(onBlank.at(0), viewport);
     }
+
+    void testDetectLightGrayGithubStyleInputBox()
+    {
+        // 模拟 1920x1080 纯白页面上的 GitHub 浅灰细边大文本框 (#F6F8FA + 1px #D0D7DE)
+        QImage img(1920, 1080, QImage::Format_RGB32);
+        img.fill(Qt::white);
+        QPainter p(&img);
+        const QRect box(420, 320, 900, 280);
+        p.fillRect(box, QColor(0xF6, 0xF8, 0xFA));
+        p.setPen(QPen(QColor(0xD0, 0xD7, 0xDE), 1));
+        p.drawRect(box.adjusted(0, 0, -1, -1));
+        p.end();
+
+        const QRect detected =
+          SmartRegionDetector::detectVisualRegionAt(img, QPoint(860, 450));
+        QVERIFY(detected.isValid());
+        QVERIFY(std::abs(detected.left() - box.left()) <= 6);
+        QVERIFY(std::abs(detected.top() - box.top()) <= 6);
+        QVERIFY(std::abs(detected.width() - box.width()) <= 10);
+        QVERIFY(std::abs(detected.height() - box.height()) <= 10);
+    }
+
+    void testDetectSidebarAndContentSplit()
+    {
+        QImage img(1200, 800, QImage::Format_RGB32);
+        img.fill(Qt::white);
+        QPainter p(&img);
+        // 顶部 64px 顶栏 + 左侧 240px 浅灰侧栏 + 分界线
+        p.fillRect(QRect(0, 0, 1200, 64), QColor(232, 237, 244));
+        p.fillRect(QRect(0, 64, 1200, 1), QColor(200, 208, 220));
+        p.fillRect(QRect(0, 65, 240, 735), QColor(242, 245, 250));
+        p.fillRect(QRect(240, 65, 1, 735), QColor(200, 208, 220));
+        p.end();
+
+        SmartRegionDetector detector;
+        detector.setTestWindowRegions(QRect(0, 0, 1200, 800), {});
+        detector.setScreenshotImage(img, 1.0, QPoint(0, 0));
+
+        // 光标在左侧导航栏内：应优先命中左侧导航栏，其次纯内容视口、整窗
+        const QVector<QRect> inSidebar =
+          detector.detectRegionsAt(QPoint(120, 300), false);
+        QVERIFY(inSidebar.size() >= 3);
+        QVERIFY(std::abs(inSidebar.at(0).width() - 240) <= 6);
+
+        // 光标在右侧主工作区：应优先命中右侧主工作区，其次纯内容视口、整窗
+        const QVector<QRect> inMain =
+          detector.detectRegionsAt(QPoint(700, 400), false);
+        QVERIFY(inMain.size() >= 3);
+        QVERIFY(std::abs(inMain.at(0).left() - 240) <= 6);
+        QVERIFY(inMain.at(0).width() >= 950);
+    }
 };
 
 QTEST_MAIN(TestSmartRegionDetector)

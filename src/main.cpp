@@ -38,6 +38,7 @@
 #include <QNetworkProxyFactory>
 #endif
 #include <QSharedMemory>
+#include <QStyleHints>
 #include <QTimer>
 #include <QTranslator>
 
@@ -196,9 +197,15 @@ void configureApp(bool gui, QTranslator& translator, QTranslator& qtTranslator)
 {
     if (gui) {
 #if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
-        QApplication::setStyle("Fusion"); // Supports dark scheme on Win 10/11
+        QApplication::setStyle("Fusion"); // Consistent cross-theme base style
 #else
         QApplication::setStyle(new StyleOverride);
+#endif
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+        if (auto* hints = QGuiApplication::styleHints()) {
+            // 锁定浅色系统调色板，防止 Win11 深色模式下弹窗容器变黑底
+            hints->setColorScheme(Qt::ColorScheme::Light);
+        }
 #endif
     }
 

@@ -300,6 +300,7 @@ void RecordingHudWidget::setupUi()
 
     m_fpsCombo = new QComboBox(this);
     m_fpsCombo->setCursor(Qt::PointingHandCursor);
+    LiquidGlass::styleComboBox(m_fpsCombo);
     rebuildFpsOptions(m_fps);
     connect(m_fpsCombo,
             qOverload<int>(&QComboBox::currentIndexChanged),
@@ -370,10 +371,10 @@ void RecordingHudWidget::setupUi()
         "QPushButton:hover { background-color: %4; border-color: %5; }"
         "QPushButton:checked { background-color: %6; border-color: %5; color: %5; }"
         "QPushButton:disabled { opacity: 0.45; }"
-        "QComboBox { color: %1; background-color: %7; border: 1px solid %3; "
+        "QComboBox { color: %1; background-color: %7; border: 1px solid rgba(15, 45, 95, 36); "
         "border-radius: 7px; padding: 4px 8px; font-family: 'Consolas', 'Microsoft YaHei UI'; "
         "font-size: 12px; }"
-        "QComboBox QAbstractItemView { background-color: %7; color: %1; "
+        "QComboBox QAbstractItemView { background-color: #F8FBFF; color: %1; "
         "border: 1px solid %5; selection-background-color: %6; }")
         .arg(pal.textPrimary.name(),
              pal.cardBg.name(QColor::HexArgb),

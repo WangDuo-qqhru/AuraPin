@@ -3,6 +3,13 @@
 本项目遵循 [语义化版本 (SemVer)](https://semver.org/lang/zh-CN/) 与 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 规范。
 **版本保留策略**：每次功能更新均递增版本号，并在 `release/` 目录与 Git Tag 中完整保留历代历史版本安装包。
 
+## [2.1.2] - 2026-12-27
+
+### UI 修复与智能吸附再升级 (Dropdown Popup Fix & Enhanced Snapping)
+- **彻底修复 Windows 深色模式下下拉选项黑底黑字与黑边角**：启动期锁定 Qt 浅色 `ColorScheme::Light`，并在设置窗、OCR 结果窗与录屏 HUD 中统一调用 `LiquidGlass::styleComboBox` 显式配置纯白圆角 `QListView` 弹窗，消除直角黑底与对比度失效问题。
+- **2K/4K 浅灰细边视觉吸附 + 顶栏/侧栏分块**：`SmartRegionDetector::detectVisualRegionAt` 采用动态射线半径并加入浅灰细边二轮扫描与四边连续性校验，精准识别 GitHub/Notion 风格的浅灰表单与卡片；内容视口同步支持顶栏与左侧导航栏分界线探测。
+- **光标 `ElementFromPoint` 穿透与自身窗口过滤**：抓屏阶段跳过 AuraPin 自身进程窗口，并利用 `IUIAutomation::ElementFromPoint` 沿祖先链穿透激活光标下深层网页 DOM 控件。
+
 ## [2.1.1] - 2026-12-27
 
 ### 智能吸附体验升级 (Smart Region & Viewport Snapping)

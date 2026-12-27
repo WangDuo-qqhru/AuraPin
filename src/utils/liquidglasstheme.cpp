@@ -2,13 +2,17 @@
 
 #include "liquidglasstheme.h"
 
+#include <QAbstractItemView>
+#include <QComboBox>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QImage>
 #include <QLinearGradient>
+#include <QListView>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPalette>
 #include <QRadialGradient>
 #include <QSettings>
 #include <QStandardPaths>
@@ -574,6 +578,58 @@ void applyWin11Backdrop(QWidget* w, bool dark, bool acrylic)
     Q_UNUSED(dark)
     Q_UNUSED(acrylic)
 #endif
+}
+
+void styleComboBox(QComboBox* combo)
+{
+    if (!combo) {
+        return;
+    }
+    const Palette pal = currentPalette();
+
+    auto* lv = new QListView(combo);
+    lv->setUniformItemSizes(true);
+    lv->setSpacing(2);
+    lv->setFrameShape(QFrame::NoFrame);
+    lv->setMouseTracking(true);
+
+    QPalette listPal = lv->palette();
+    const QColor bgColor(QStringLiteral("#F8FBFF"));
+    listPal.setColor(QPalette::Window, bgColor);
+    listPal.setColor(QPalette::Base, bgColor);
+    listPal.setColor(QPalette::AlternateBase, QColor(QStringLiteral("#F0F6FF")));
+    listPal.setColor(QPalette::Text, pal.textPrimary);
+    listPal.setColor(QPalette::WindowText, pal.textPrimary);
+    listPal.setColor(QPalette::Button, bgColor);
+    listPal.setColor(QPalette::ButtonText, pal.textPrimary);
+    listPal.setColor(QPalette::Highlight, QColor(0, 122, 255, 36));
+    listPal.setColor(QPalette::HighlightedText, pal.accent);
+    lv->setPalette(listPal);
+    if (lv->viewport()) {
+        lv->viewport()->setPalette(listPal);
+        lv->viewport()->setAutoFillBackground(true);
+    }
+
+    lv->setStyleSheet(QStringLiteral(
+      "QListView { background-color: #F8FBFF; color: #0D1829; outline: 0; "
+      "border: none; padding: 4px; font-family: 'Microsoft YaHei UI', 'Segoe UI'; "
+      "font-size: 12.5px; }"
+      "QListView::item { min-height: 28px; padding: 2px 10px; border-radius: 6px; "
+      "color: #0D1829; background-color: transparent; }"
+      "QListView::item:hover { background-color: rgba(0, 122, 255, 22); color: #007AFF; }"
+      "QListView::item:selected { background-color: rgba(0, 122, 255, 36); "
+      "color: #007AFF; font-weight: 600; }"));
+
+    combo->setView(lv);
+
+    if (QWidget* popup = lv->window()) {
+        if (popup != combo->window()) {
+            popup->setPalette(listPal);
+            popup->setAutoFillBackground(true);
+            popup->setStyleSheet(QStringLiteral(
+              "background-color: #F8FBFF; border: 1px solid rgba(15, 45, 95, 40);"));
+        }
+    }
 }
 
 QString menuStyleSheet(const Palette& pal)
