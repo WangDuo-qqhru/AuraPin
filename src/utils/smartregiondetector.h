@@ -3,10 +3,14 @@
 #pragma once
 
 #include <QImage>
+#include <QMutex>
 #include <QPixmap>
 #include <QPoint>
 #include <QRect>
 #include <QVector>
+#include <atomic>
+#include <functional>
+#include <memory>
 
 class SmartRegionDetector
 {
@@ -16,6 +20,7 @@ public:
 
     // Must be called BEFORE CaptureWidget::show() so desktop windows are not occluded
     void captureDesktopWindows();
+    void setAsyncUpdateCallback(std::function<void()> cb);
 
     // Provide screenshot image and CaptureWidget's global logical top-left
     void setScreenshot(const QPixmap& pixmap, const QPoint& widgetGlobalTopLeft);
@@ -61,12 +66,15 @@ private:
     QPoint logicalToPhysical(const QPoint& widgetLogicalPos) const;
     QRect physicalToLogical(const QRect& physicalRect) const;
     void refreshMonitorMappings();
-    void cacheWindowControls(WindowInfo& win,
-                             void* cacheReq,
-                             void* trueCond,
-                             qint64 deadlineMs,
-                             int maxNodes,
-                             int maxDepth);
+    void mergeAsyncControlsIfReady();
+
+    struct AsyncUiaState
+    {
+        std::atomic<bool> cancelled{ false };
+        std::atomic<bool> ready{ false };
+        QMutex mutex;
+        QVector<QPair<quintptr, QVector<QRect>>> controlsByHwnd;
+    };
 
     QVector<MonitorMapping> m_monitors;
     QVector<WindowInfo> m_windows;
@@ -74,6 +82,6 @@ private:
     QPoint m_widgetTopLeft;
     qreal m_dpr{ 1.0 };
 
-    void* m_uia{ nullptr };
-    bool m_comInitialized{ false };
+    std::shared_ptr<AsyncUiaState> m_asyncState;
+    std::function<void()> m_asyncUpdateCallback;
 };

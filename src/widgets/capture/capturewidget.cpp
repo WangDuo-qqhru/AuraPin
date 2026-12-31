@@ -129,6 +129,22 @@ CaptureWidget::CaptureWidget(const CaptureRequest& req,
 
     // Capture desktop windows and cursor snapshot BEFORE showing CaptureWidget
     m_smartDetector = new SmartRegionDetector();
+    QPointer<CaptureWidget> selfPtr(this);
+    m_smartDetector->setAsyncUpdateCallback([selfPtr]() {
+        if (!qApp) {
+            return;
+        }
+        QMetaObject::invokeMethod(
+          qApp,
+          [selfPtr]() {
+              if (selfPtr && selfPtr->m_hoverDetectMode) {
+                  selfPtr->updateHoverDetection(
+                    selfPtr->mapFromGlobal(QCursor::pos()),
+                    QApplication::keyboardModifiers().testFlag(Qt::AltModifier));
+              }
+          },
+          Qt::QueuedConnection);
+    });
     m_smartDetector->captureDesktopWindows();
     captureCursorSnapshot();
 

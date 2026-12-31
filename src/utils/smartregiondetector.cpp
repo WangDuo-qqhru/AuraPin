@@ -4,11 +4,13 @@
 
 #include <QElapsedTimer>
 #include <QGuiApplication>
+#include <QMutexLocker>
 #include <QQueue>
 #include <QScreen>
 #include <algorithm>
 #include <cmath>
 #include <deque>
+#include <thread>
 
 #ifdef Q_OS_WIN
 #ifndef NOMINMAX
@@ -242,7 +244,13 @@ BOOL CALLBACK enumWindowProc(HWND hwnd, LPARAM lParam)
     GetClassNameW(hwnd, className, 127);
     if (wcscmp(className, L"Progman") == 0 ||
         wcscmp(className, L"WorkerW") == 0 ||
-        wcscmp(className, L"EdgeUiInputTopWndClass") == 0) {
+        wcscmp(className, L"EdgeUiInputTopWndClass") == 0 ||
+        wcscmp(className, L"Shell_TrayWnd") == 0 ||
+        wcscmp(className, L"Shell_SecondaryTrayWnd") == 0 ||
+        wcscmp(className, L"TopLevelWindowForOverflowXamlIsland") == 0 ||
+        wcscmp(className, L"NotifyIconOverflowWindow") == 0 ||
+        wcscmp(className, L"Xaml_WindowedPopupClass") == 0 ||
+        wcscmp(className, L"Windows.UI.Core.CoreWindow") == 0) {
         return TRUE;
     }
 
@@ -289,38 +297,110 @@ BOOL CALLBACK enumChildWinProc(HWND hwnd, LPARAM lParam)
     }
     return TRUE;
 }
+
+void collectWindowUiaControlsBg(
+  HWND hwnd,
+  const QRect& winPhysicalRect,
+  IUIAutomation* uia,
+  IUIAutomationCacheRequest* cacheReq,
+  IUIAutomationCondition* trueCond,
+  const std::atomic<bool>& cancelled,
+  qint64 deadlineMs,
+  int maxNodes,
+  int maxDepth,
+  QVector<QRect>& outControls)
+{
+    if (!uia || !cacheReq || !trueCond || cancelled.load()) {
+        return;
+    }
+    IUIAutomationElement* rootElem = nullptr;
+    if (FAILED(uia->ElementFromHandleBuildCache(hwnd, cacheReq, &rootElem)) ||
+        !rootElem) {
+        return;
+    }
+
+    struct Node
+    {
+        IUIAutomationElement* elem;
+        int depth;
+    };
+    std::deque<Node> queue;
+    queue.push_back({ rootElem, 0 });
+
+    QElapsedTimer timer;
+    timer.start();
+    int visited = 0;
+
+    while (!queue.empty()) {
+        Node cur = queue.front();
+        queue.pop_front();
+        if (cancelled.load() || timer.elapsed() >= deadlineMs ||
+            visited >= maxNodes) {
+            cur.elem->Release();
+            continue;
+        }
+        ++visited;
+
+        if (cur.depth < maxDepth) {
+            IUIAutomationElementArray* children = nullptr;
+            if (SUCCEEDED(cur.elem->FindAllBuildCache(
+                  TreeScope_Children, trueCond, cacheReq, &children)) &&
+                children) {
+                int len = 0;
+                children->get_Length(&len);
+                const int cap = std::min(len, 120);
+                for (int i = 0; i < cap; ++i) {
+                    if (cancelled.load() || timer.elapsed() >= deadlineMs) {
+                        break;
+                    }
+                    IUIAutomationElement* ch = nullptr;
+                    if (FAILED(children->GetElement(i, &ch)) || !ch) {
+                        continue;
+                    }
+                    BOOL isOff = FALSE;
+                    ch->get_CachedIsOffscreen(&isOff);
+                    RECT br{};
+                    HRESULT hrBr = ch->get_CachedBoundingRectangle(&br);
+                    CONTROLTYPEID ct = 0;
+                    ch->get_CachedControlType(&ct);
+                    QRect childPhys(
+                      br.left, br.top, br.right - br.left, br.bottom - br.top);
+                    QRect clipped = childPhys.intersected(winPhysicalRect);
+                    if (!isOff && SUCCEEDED(hrBr) && clipped.width() >= 96 &&
+                        clipped.height() >= 64 &&
+                        isBlockContainerControlType(ct, clipped)) {
+                        outControls.append(clipped);
+                        if (!isLeafContainerStopType(ct) &&
+                            visited + static_cast<int>(queue.size()) <
+                              maxNodes) {
+                            queue.push_front({ ch, cur.depth + 1 });
+                            continue;
+                        }
+                    }
+                    ch->Release();
+                }
+                children->Release();
+            }
+        }
+        cur.elem->Release();
+    }
+}
 #endif
 
 } // namespace
 
-SmartRegionDetector::SmartRegionDetector()
-{
-#ifdef Q_OS_WIN
-    HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    m_comInitialized = (hr == S_OK || hr == S_FALSE);
-    IUIAutomation* uia = nullptr;
-    if (SUCCEEDED(CoCreateInstance(CLSID_CUIAutomation,
-                                   nullptr,
-                                   CLSCTX_INPROC_SERVER,
-                                   IID_IUIAutomation,
-                                   reinterpret_cast<void**>(&uia)))) {
-        m_uia = uia;
-    }
-#endif
-}
+SmartRegionDetector::SmartRegionDetector() = default;
 
 SmartRegionDetector::~SmartRegionDetector()
 {
-#ifdef Q_OS_WIN
-    if (m_uia) {
-        static_cast<IUIAutomation*>(m_uia)->Release();
-        m_uia = nullptr;
+    if (m_asyncState) {
+        m_asyncState->cancelled.store(true);
     }
-    if (m_comInitialized) {
-        CoUninitialize();
-        m_comInitialized = false;
-    }
-#endif
+}
+
+void SmartRegionDetector::setAsyncUpdateCallback(std::function<void()> cb)
+{
+    m_asyncUpdateCallback = std::move(cb);
 }
 
 void SmartRegionDetector::refreshMonitorMappings()
@@ -433,235 +513,260 @@ QRect SmartRegionDetector::physicalToLogical(const QRect& physicalRect) const
              std::max(1, qRound(physicalRect.height() / m_dpr)) };
 }
 
-void SmartRegionDetector::cacheWindowControls(WindowInfo& win,
-                                              void* cacheReqPtr,
-                                              void* trueCondPtr,
-                                              qint64 deadlineMs,
-                                              int maxNodes,
-                                              int maxDepth)
-{
-#ifdef Q_OS_WIN
-    HWND hwnd = reinterpret_cast<HWND>(win.hwnd);
-    RECT clientRc{};
-    if (GetClientRect(hwnd, &clientRc)) {
-        POINT tl{ clientRc.left, clientRc.top };
-        POINT br{ clientRc.right, clientRc.bottom };
-        if (ClientToScreen(hwnd, &tl) && ClientToScreen(hwnd, &br)) {
-            QRect clientPhys(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
-            clientPhys = clientPhys.intersected(win.physicalRect);
-            if (clientPhys.width() >= 20 && clientPhys.height() >= 16 &&
-                isDistinctSubRegion(clientPhys, win.physicalRect)) {
-                win.cachedPhysicalControls.append(clientPhys);
-            }
-        }
-    }
-
-    ChildWinEnumCtx childCtx{ win.physicalRect, &win.cachedPhysicalControls };
-    EnumChildWindows(hwnd, enumChildWinProc, reinterpret_cast<LPARAM>(&childCtx));
-
-    if (!m_uia || !cacheReqPtr || !trueCondPtr) {
-        return;
-    }
-    auto* uia = static_cast<IUIAutomation*>(m_uia);
-    auto* cacheReq = static_cast<IUIAutomationCacheRequest*>(cacheReqPtr);
-    auto* trueCond = static_cast<IUIAutomationCondition*>(trueCondPtr);
-
-    IUIAutomationElement* rootElem = nullptr;
-    if (FAILED(uia->ElementFromHandleBuildCache(hwnd, cacheReq, &rootElem)) ||
-        !rootElem) {
-        return;
-    }
-
-    struct Node
-    {
-        IUIAutomationElement* elem;
-        int depth;
-    };
-    std::deque<Node> queue;
-    queue.push_back({ rootElem, 0 });
-
-    QElapsedTimer timer;
-    timer.start();
-    int visited = 0;
-
-    while (!queue.empty()) {
-        Node cur = queue.front();
-        queue.pop_front();
-        if (timer.elapsed() >= deadlineMs || visited >= maxNodes) {
-            cur.elem->Release();
-            continue;
-        }
-        ++visited;
-
-        if (cur.depth < maxDepth) {
-            IUIAutomationElementArray* children = nullptr;
-            if (SUCCEEDED(cur.elem->FindAllBuildCache(
-                  TreeScope_Children, trueCond, cacheReq, &children)) &&
-                children) {
-                int len = 0;
-                children->get_Length(&len);
-                const int cap = std::min(len, 140);
-                for (int i = 0; i < cap; ++i) {
-                    IUIAutomationElement* ch = nullptr;
-                    if (FAILED(children->GetElement(i, &ch)) || !ch) {
-                        continue;
-                    }
-                    BOOL isOff = FALSE;
-                    ch->get_CachedIsOffscreen(&isOff);
-                    RECT br{};
-                    HRESULT hrBr = ch->get_CachedBoundingRectangle(&br);
-                    CONTROLTYPEID ct = 0;
-                    ch->get_CachedControlType(&ct);
-                    QRect childPhys(
-                      br.left, br.top, br.right - br.left, br.bottom - br.top);
-                    QRect clipped = childPhys.intersected(win.physicalRect);
-                    if (!isOff && SUCCEEDED(hrBr) && clipped.width() >= 96 &&
-                        clipped.height() >= 64 &&
-                        isBlockContainerControlType(ct, clipped)) {
-                        win.cachedPhysicalControls.append(clipped);
-                        if (!isLeafContainerStopType(ct) &&
-                            visited + static_cast<int>(queue.size()) < maxNodes) {
-                            queue.push_front({ ch, cur.depth + 1 });
-                            continue;
-                        }
-                    }
-                    ch->Release();
-                }
-                children->Release();
-            }
-        }
-        cur.elem->Release();
-    }
-#else
-    Q_UNUSED(win)
-    Q_UNUSED(cacheReqPtr)
-    Q_UNUSED(trueCondPtr)
-    Q_UNUSED(deadlineMs)
-    Q_UNUSED(maxNodes)
-    Q_UNUSED(maxDepth)
-#endif
-}
-
 void SmartRegionDetector::captureDesktopWindows()
 {
+    if (m_asyncState) {
+        m_asyncState->cancelled.store(true);
+    }
+    m_asyncState = std::make_shared<AsyncUiaState>();
     m_windows.clear();
     refreshMonitorMappings();
 #ifdef Q_OS_WIN
     WindowEnumCtx ctx;
     EnumWindows(enumWindowProc, reinterpret_cast<LPARAM>(&ctx));
 
-    IUIAutomationCacheRequest* cacheReq = nullptr;
-    IUIAutomationCondition* trueCond = nullptr;
-    if (m_uia) {
-        auto* uia = static_cast<IUIAutomation*>(m_uia);
-        if (SUCCEEDED(uia->CreateCacheRequest(&cacheReq)) && cacheReq) {
-            cacheReq->AddProperty(UIA_BoundingRectanglePropertyId);
-            cacheReq->AddProperty(UIA_IsOffscreenPropertyId);
-            cacheReq->AddProperty(UIA_ControlTypePropertyId);
-            cacheReq->put_TreeScope(TreeScope_Element);
-        }
-        uia->CreateTrueCondition(&trueCond);
-    }
-
-    QElapsedTimer totalBudget;
-    totalBudget.start();
-    int cachedWinCount = 0;
-
-    for (const auto& pair : ctx.windows) {
+    QVector<QPair<quintptr, QRect>> uiaTargets;
+    for (int idx = 0; idx < ctx.windows.size(); ++idx) {
+        const auto& pair = ctx.windows.at(idx);
         WindowInfo info;
         info.hwnd = reinterpret_cast<quintptr>(pair.first);
         info.physicalRect = pair.second;
 
-        // 活跃最顶层窗口给足节点与深度配额，其余窗口分层控制耗时在 240ms 内
-        if (cachedWinCount < 8 && totalBudget.elapsed() < 240) {
-            const int maxNodes =
-              (cachedWinCount == 0) ? 700 : (cachedWinCount == 1 ? 360 : 160);
-            const int maxDepth =
-              (cachedWinCount == 0) ? 12 : (cachedWinCount == 1 ? 10 : 7);
-            qint64 remaining = std::max<qint64>(12, 240 - totalBudget.elapsed());
-            cacheWindowControls(
-              info, cacheReq, trueCond, remaining, maxNodes, maxDepth);
-            ++cachedWinCount;
+        // 主线程仅做纯 Win32 快速枚举（< 5ms，绝不调用 UIA COM）
+        HWND hwnd = pair.first;
+        RECT clientRc{};
+        if (GetClientRect(hwnd, &clientRc)) {
+            POINT tl{ clientRc.left, clientRc.top };
+            POINT br{ clientRc.right, clientRc.bottom };
+            if (ClientToScreen(hwnd, &tl) && ClientToScreen(hwnd, &br)) {
+                QRect clientPhys(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
+                clientPhys = clientPhys.intersected(info.physicalRect);
+                if (clientPhys.width() >= 20 && clientPhys.height() >= 16 &&
+                    isDistinctSubRegion(clientPhys, info.physicalRect)) {
+                    info.cachedPhysicalControls.append(clientPhys);
+                }
+            }
+        }
+        if (idx < 8) {
+            ChildWinEnumCtx childCtx{ info.physicalRect,
+                                      &info.cachedPhysicalControls };
+            EnumChildWindows(
+              hwnd, enumChildWinProc, reinterpret_cast<LPARAM>(&childCtx));
+        }
+
+        if (uiaTargets.size() < 3) {
+            uiaTargets.append(qMakePair(info.hwnd, info.physicalRect));
         }
         m_windows.append(std::move(info));
     }
 
-    // 针对启动截图瞬间的鼠标位置，利用 ElementFromPoint 沿祖先链穿透激活深层网页/DOM 控件
-    if (m_uia && !m_windows.isEmpty()) {
-        POINT pt{};
-        if (GetCursorPos(&pt)) {
-            WindowInfo* hitWin = nullptr;
-            for (auto& w : m_windows) {
-                if (w.physicalRect.contains(pt.x, pt.y)) {
-                    hitWin = &w;
-                    break;
+    if (!uiaTargets.isEmpty()) {
+        POINT cursorPt{};
+        const bool hasCursor = GetCursorPos(&cursorPt) != FALSE;
+        auto state = m_asyncState;
+        auto cb = m_asyncUpdateCallback;
+
+        std::thread([state, uiaTargets, cursorPt, hasCursor, cb]() {
+            const HRESULT hrCom =
+              CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+            const bool comOwned = (hrCom == S_OK || hrCom == S_FALSE);
+
+            IUIAutomation* uia = nullptr;
+            if (!state->cancelled.load() &&
+                SUCCEEDED(CoCreateInstance(CLSID_CUIAutomation,
+                                           nullptr,
+                                           CLSCTX_INPROC_SERVER,
+                                           IID_IUIAutomation,
+                                           reinterpret_cast<void**>(&uia))) &&
+                uia) {
+                IUIAutomation2* uia2 = nullptr;
+                if (SUCCEEDED(uia->QueryInterface(
+                      __uuidof(IUIAutomation2),
+                      reinterpret_cast<void**>(&uia2))) &&
+                    uia2) {
+                    uia2->put_TransactionTimeout(150);
+                    uia2->put_ConnectionTimeout(150);
+                    uia2->Release();
                 }
-            }
-            if (hitWin) {
-                auto* uia = static_cast<IUIAutomation*>(m_uia);
-                IUIAutomationElement* ptElem = nullptr;
-                IUIAutomationTreeWalker* walker = nullptr;
-                if (SUCCEEDED(uia->ElementFromPoint(pt, &ptElem)) && ptElem &&
-                    SUCCEEDED(uia->get_ControlViewWalker(&walker)) && walker) {
-                    IUIAutomationElement* cur = ptElem;
-                    for (int hop = 0; hop < 14 && cur; ++hop) {
-                        BOOL isOff = FALSE;
-                        cur->get_CurrentIsOffscreen(&isOff);
-                        RECT br{};
-                        CONTROLTYPEID ct = 0;
-                        cur->get_CurrentControlType(&ct);
-                        if (!isOff &&
-                            SUCCEEDED(cur->get_CurrentBoundingRectangle(&br))) {
-                            QRect r(br.left,
-                                    br.top,
-                                    br.right - br.left,
-                                    br.bottom - br.top);
-                            r = r.intersected(hitWin->physicalRect);
-                            if (r.width() >= 96 && r.height() >= 64 &&
-                                isBlockContainerControlType(ct, r) &&
-                                isDistinctSubRegion(r, hitWin->physicalRect)) {
-                                bool dup = false;
-                                for (const QRect& existing :
-                                     hitWin->cachedPhysicalControls) {
-                                    if (isSimilarRect(existing, r, 4)) {
-                                        dup = true;
-                                        break;
+
+                IUIAutomationCacheRequest* cacheReq = nullptr;
+                IUIAutomationCondition* trueCond = nullptr;
+                if (SUCCEEDED(uia->CreateCacheRequest(&cacheReq)) && cacheReq) {
+                    cacheReq->AddProperty(UIA_BoundingRectanglePropertyId);
+                    cacheReq->AddProperty(UIA_IsOffscreenPropertyId);
+                    cacheReq->AddProperty(UIA_ControlTypePropertyId);
+                    cacheReq->put_TreeScope(TreeScope_Element);
+                }
+                uia->CreateTrueCondition(&trueCond);
+
+                QElapsedTimer totalBudget;
+                totalBudget.start();
+
+                QVector<QPair<quintptr, QVector<QRect>>> collected;
+                for (int i = 0; i < uiaTargets.size(); ++i) {
+                    if (state->cancelled.load() ||
+                        totalBudget.elapsed() >= 180) {
+                        break;
+                    }
+                    const quintptr hwndVal = uiaTargets.at(i).first;
+                    const QRect& winRect = uiaTargets.at(i).second;
+                    const int maxNodes = (i == 0) ? 220 : 100;
+                    const int maxDepth = (i == 0) ? 8 : 6;
+                    const qint64 winBudget =
+                      std::min<qint64>(70, 180 - totalBudget.elapsed());
+                    QVector<QRect> rects;
+                    collectWindowUiaControlsBg(reinterpret_cast<HWND>(hwndVal),
+                                               winRect,
+                                               uia,
+                                               cacheReq,
+                                               trueCond,
+                                               state->cancelled,
+                                               winBudget,
+                                               maxNodes,
+                                               maxDepth,
+                                               rects);
+                    if (!rects.isEmpty()) {
+                        collected.append(qMakePair(hwndVal, std::move(rects)));
+                    }
+                }
+
+                if (hasCursor && !state->cancelled.load() &&
+                    totalBudget.elapsed() < 180 && cacheReq) {
+                    for (int i = 0; i < uiaTargets.size(); ++i) {
+                        if (!uiaTargets.at(i).second.contains(cursorPt.x,
+                                                              cursorPt.y)) {
+                            continue;
+                        }
+                        const quintptr hitHwnd = uiaTargets.at(i).first;
+                        const QRect& hitRect = uiaTargets.at(i).second;
+                        IUIAutomationElement* ptElem = nullptr;
+                        IUIAutomationTreeWalker* walker = nullptr;
+                        if (SUCCEEDED(uia->ElementFromPointBuildCache(
+                              cursorPt, cacheReq, &ptElem)) &&
+                            ptElem &&
+                            SUCCEEDED(uia->get_ControlViewWalker(&walker)) &&
+                            walker) {
+                            QVector<QRect> hitRects;
+                            IUIAutomationElement* cur = ptElem;
+                            for (int hop = 0;
+                                 hop < 12 && cur && !state->cancelled.load() &&
+                                 totalBudget.elapsed() < 180;
+                                 ++hop) {
+                                BOOL isOff = FALSE;
+                                cur->get_CachedIsOffscreen(&isOff);
+                                RECT br{};
+                                CONTROLTYPEID ct = 0;
+                                cur->get_CachedControlType(&ct);
+                                if (!isOff &&
+                                    SUCCEEDED(
+                                      cur->get_CachedBoundingRectangle(&br))) {
+                                    QRect r(br.left,
+                                            br.top,
+                                            br.right - br.left,
+                                            br.bottom - br.top);
+                                    r = r.intersected(hitRect);
+                                    if (r.width() >= 96 && r.height() >= 64 &&
+                                        isBlockContainerControlType(ct, r) &&
+                                        isDistinctSubRegion(r, hitRect)) {
+                                        hitRects.append(r);
                                     }
                                 }
-                                if (!dup) {
-                                    hitWin->cachedPhysicalControls.append(r);
+                                IUIAutomationElement* parent = nullptr;
+                                if (FAILED(walker->GetParentElementBuildCache(
+                                      cur, cacheReq, &parent)) ||
+                                    !parent) {
+                                    cur->Release();
+                                    break;
                                 }
+                                cur->Release();
+                                cur = parent;
+                            }
+                            walker->Release();
+                            if (!hitRects.isEmpty()) {
+                                collected.append(
+                                  qMakePair(hitHwnd, std::move(hitRects)));
+                            }
+                        } else {
+                            if (ptElem) {
+                                ptElem->Release();
+                            }
+                            if (walker) {
+                                walker->Release();
                             }
                         }
-                        IUIAutomationElement* parent = nullptr;
-                        if (FAILED(walker->GetParentElement(cur, &parent)) ||
-                            !parent) {
-                            cur->Release();
-                            break;
-                        }
-                        cur->Release();
-                        cur = parent;
+                        break;
                     }
-                    walker->Release();
-                } else {
-                    if (ptElem) {
-                        ptElem->Release();
+                }
+
+                if (cacheReq) {
+                    cacheReq->Release();
+                }
+                if (trueCond) {
+                    trueCond->Release();
+                }
+                uia->Release();
+
+                if (!state->cancelled.load() && !collected.isEmpty()) {
+                    {
+                        QMutexLocker lock(&state->mutex);
+                        state->controlsByHwnd = std::move(collected);
                     }
-                    if (walker) {
-                        walker->Release();
+                    state->ready.store(true);
+                    if (cb) {
+                        cb();
                     }
                 }
             }
-        }
-    }
 
-    if (cacheReq) {
-        cacheReq->Release();
-    }
-    if (trueCond) {
-        trueCond->Release();
+            if (comOwned) {
+                CoUninitialize();
+            }
+        }).detach();
     }
 #endif
+}
+
+void SmartRegionDetector::mergeAsyncControlsIfReady()
+{
+    if (!m_asyncState || !m_asyncState->ready.load()) {
+        return;
+    }
+    QVector<QPair<quintptr, QVector<QRect>>> incoming;
+    {
+        QMutexLocker lock(&m_asyncState->mutex);
+        if (!m_asyncState->ready.exchange(false)) {
+            return;
+        }
+        incoming = std::move(m_asyncState->controlsByHwnd);
+    }
+
+    for (const auto& entry : incoming) {
+        for (auto& w : m_windows) {
+            if (w.hwnd != entry.first || w.logicalRect.isEmpty()) {
+                continue;
+            }
+            for (const QRect& phys : entry.second) {
+                w.cachedPhysicalControls.append(phys);
+                if (!m_image.isNull()) {
+                    const QRect log =
+                      physicalToLogical(phys).intersected(w.logicalRect);
+                    if (log.width() >= 96 && log.height() >= 64) {
+                        bool dup = false;
+                        for (const QRect& existing : w.cachedLogicalControls) {
+                            if (isSimilarRect(existing, log, 4)) {
+                                dup = true;
+                                break;
+                            }
+                        }
+                        if (!dup) {
+                            w.cachedLogicalControls.append(log);
+                        }
+                    }
+                }
+            }
+            break;
+        }
+    }
 }
 
 void SmartRegionDetector::setScreenshot(const QPixmap& pixmap,
@@ -817,6 +922,8 @@ QVector<QRect> SmartRegionDetector::detectRegionsAt(const QPoint& logicalPos,
     if (m_image.isNull()) {
         return candidates;
     }
+
+    mergeAsyncControlsIfReady();
 
     const QRect boundsLogical(0,
                               0,

@@ -43,11 +43,13 @@ bool MemoryTrimmer::trimProcessMemory(bool force)
 #ifdef Q_OS_WIN
     // 先把 CRT 已释放的空闲堆页归还系统，不触发磁盘换出
     _heapmin();
-    // 再按需请求系统整理空闲工作集页
-    SetProcessWorkingSetSizeEx(GetCurrentProcess(),
-                               static_cast<SIZE_T>(-1),
-                               static_cast<SIZE_T>(-1),
-                               0);
+    // 仅在用户显式点击或强制清理时整理工作集，避免后台挂机期间将代码页踢出内存造成唤醒卡顿
+    if (force) {
+        SetProcessWorkingSetSizeEx(GetCurrentProcess(),
+                                   static_cast<SIZE_T>(-1),
+                                   static_cast<SIZE_T>(-1),
+                                   0);
+    }
 #endif
 
     cooldownTimer.restart();

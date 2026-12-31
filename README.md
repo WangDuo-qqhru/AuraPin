@@ -168,6 +168,7 @@ AuraPin/
 
 | 版本 | 发布日期 | 核心变更摘要 | 安装包产物 |
 | --- | --- | --- | --- |
+| **v3.0.2** | 2026-12-31 | **彻底根治主线程 UIA 死锁与唤醒卡顿**：将 `IUIAutomation` 跨进程 COM 采集彻底剥离至独立 MTA 后台线程（`150ms` 超时熔断），截图秒开永不假死；`MemoryTrimmer` 自动整理不再踢出工作集代码页；加固 Win11 托盘溢出框右键弹出稳定性 | `release/AuraPin-Setup-3.0.2.exe` |
 | **v3.0.1** | 2026-12-31 | **托盘菜单黑块僵死根治与热键自愈**：重构 `TrayIcon` 右键弹出与不透明圆角样式彻底消除 Win11 纯黑方块僵死；`GlobalShortcutFilter` 改用专属 Win32 隐藏消息窗口并支持休眠唤醒/`explorer` 重启自动恢复热键；`Flameshot::gui` 改用非阻塞弹窗清理 | `release/AuraPin-Setup-3.0.1.exe` |
 | **v3.0.0** | 2026-12-31 | **局域网跨电脑加密传图与传字**：新增零配置局域网发现与 TCP 直连（`Ctrl+3` / `Shift+S` / 贴图右键 / OCR 弹窗 / 托盘全入口），支持陌生设备首次确认与信任绑定、Win32 CNG AES-256-GCM 认证加密、接收直接写入剪贴板、设置页独立「06 跨电脑互传」栏与第 11 组单测 | `release/AuraPin-Setup-3.0.0.exe` |
 | **v2.1.4** | 2026-12-31 | **安装包路径保护、安全卸载与快捷键生效提醒**：强制自动建立独立 `\AuraPin` 文件夹并实时预览落盘路径；精确写入安装体积（约 63 MB）并改用白名单精准卸载杜绝误删；移除安装器冗余「本地离线版」后缀；设置页修改全局热键未生效时醒目高亮「应用热键」按钮 | `release/AuraPin-Setup-2.1.4.exe` |
@@ -210,7 +211,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\run-tests.ps1
 powershell -ExecutionPolicy Bypass -File .\scripts\build-installer.ps1 -Reconfigure
 
 # 3. 升级版本号并发版（自动更新 VERSION、跑单测、重打包、汇总 SHA256SUMS.txt，可选提交与打 Tag）
-powershell -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Version 3.0.1 -Commit -Tag
+powershell -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Version 3.0.2 -Commit -Tag
 
 # 4. 调试或重看首次启动引导向导
 .\dist\AuraPin.exe --welcome

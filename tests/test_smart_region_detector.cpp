@@ -285,6 +285,18 @@ private slots:
         QVERIFY(std::abs(inMain.at(0).left() - 240) <= 6);
         QVERIFY(inMain.at(0).width() >= 950);
     }
+
+    void testCaptureDesktopWindowsNonBlocking()
+    {
+        QElapsedTimer timer;
+        timer.start();
+        {
+            SmartRegionDetector detector;
+            detector.captureDesktopWindows();
+            // 同步阶段纯 Win32 枚举必须在 150ms 内返回，绝不被跨进程 UIA COM 阻塞
+            QVERIFY(timer.elapsed() < 150);
+        }
+    }
 };
 
 QTEST_MAIN(TestSmartRegionDetector)

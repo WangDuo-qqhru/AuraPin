@@ -3,6 +3,15 @@
 本项目遵循 [语义化版本 (SemVer)](https://semver.org/lang/zh-CN/) 与 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 规范。
 **版本保留策略**：每次功能更新均递增版本号，并在 `release/` 目录与 Git Tag 中完整保留历代历史版本安装包。
 
+## [3.0.2] - 2026-12-31
+
+### 彻底根治主线程 UIA 死锁与唤醒卡顿 (Async MTA UIA & Instant Wakeup)
+- **彻底解决截图点击/热键后主线程永久挂死 (`IsHungAppWindow`)**：
+  - 将 `SmartRegionDetector` 的全部 `IUIAutomation` 跨进程 COM 采集从主线程彻底剥离至独立 `MTA` 后台线程，启用 `IUIAutomation2` `150ms` RPC 超时熔断（总预算 `180ms`），主线程仅执行 `< 5ms` 的纯 Win32 窗口边界枚举并立即弹出截图遮罩，控件树采集完毕后异步无感刷新悬停框；
+  - `enumWindowProc` 新增过滤 Win11 托盘溢出框与系统 XAML 壳窗，彻底避免从右下角溢出面板点截图时 `UIAutomationCore!SendMessageTimeoutW` 卡死整个进程。
+- **消除后台长时间挂载冷唤醒卡顿**：`MemoryTrimmer` 自动防抖整理不再主动清空进程 Working Set（保留手动「立即清理空闲内存」按钮的强制整理），防止系统将热代码页换出造成唤醒掉帧。
+- **优化托盘右键弹出防瞬时误关**：为 `TrayIcon` 弹出菜单新增 `180ms` 瞬时失焦保护窗口，避免 Win11 托盘溢出框关闭瞬间触发的 `WindowDeactivate` 误关闭刚弹出的菜单。
+
 ## [3.0.1] - 2026-12-31
 
 ### 稳定性彻底修复 (Win11 Tray Black Popup Fix & Self-Healing Hotkeys)

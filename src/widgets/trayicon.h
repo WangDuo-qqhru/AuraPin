@@ -1,3 +1,4 @@
+#include <QElapsedTimer>
 #include <QPointer>
 #include <QSystemTrayIcon>
 
@@ -33,4 +34,5 @@ private:
     QMenu* m_delayMenu{ nullptr };
     QAction* m_captureAction;
     QPointer<DelayCountdownWidget> m_delayCountdown;
+    QElapsedTimer m_menuPopupTimer;
 };

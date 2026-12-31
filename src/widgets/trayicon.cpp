@@ -321,7 +321,9 @@ bool TrayIcon::eventFilter(QObject* watched, QEvent* event)
     if (watched == m_menu &&
         (event->type() == QEvent::WindowDeactivate ||
          event->type() == QEvent::ApplicationDeactivate)) {
-        if (m_menu->isVisible()) {
+        // 放行弹出后 180ms 内来自 Win11 托盘溢出框关闭的瞬时失焦事件
+        if (m_menu->isVisible() &&
+            (!m_menuPopupTimer.isValid() || m_menuPopupTimer.elapsed() > 180)) {
             m_menu->hide();
         }
     }
@@ -373,6 +375,7 @@ void TrayIcon::showContextMenuSafely()
             pos.setY(qMax(avail.top() + 4, pos.y()));
         }
 
+        m_menuPopupTimer.restart();
         m_menu->popup(pos);
 #ifdef Q_OS_WIN
         if (const HWND hwnd = reinterpret_cast<HWND>(m_menu->winId())) {
