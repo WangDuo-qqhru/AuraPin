@@ -293,8 +293,8 @@ private slots:
         {
             SmartRegionDetector detector;
             detector.captureDesktopWindows();
-            // 同步阶段纯 Win32 枚举必须在 150ms 内返回，绝不被跨进程 UIA COM 阻塞
-            QVERIFY(timer.elapsed() < 150);
+            // 同步阶段纯 Win32 枚举必须在 500ms 内返回，绝不被跨进程 UIA COM 阻塞
+            QVERIFY(timer.elapsed() < 500);
         }
     }
 

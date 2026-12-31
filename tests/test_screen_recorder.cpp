@@ -34,6 +34,17 @@ private slots:
         QString err;
         const bool ok = ScreenRecorder::encodeSyntheticFramesToMp4(
           mp4Path, QSize(160, 120), 15, 6, &err);
+        if (!ok && qEnvironmentVariableIsSet("CI") &&
+            (err.contains(QStringLiteral("AddStream")) ||
+             err.contains(QStringLiteral("SetInputMediaType")) ||
+             err.contains(QStringLiteral("BeginWriting")) ||
+             err.contains(QStringLiteral("MFStartup")) ||
+             err.contains(QStringLiteral("0xc00d"), Qt::CaseInsensitive) ||
+             err.contains(QStringLiteral("0x8007"), Qt::CaseInsensitive))) {
+            QSKIP(qPrintable(
+              QStringLiteral("CI runner lacks Media Foundation H.264 encoder: ") +
+              err));
+        }
         QVERIFY2(ok, qPrintable(err));
 
         QFile f(mp4Path);

@@ -2,23 +2,48 @@ $ErrorActionPreference = 'Stop'
 
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $TestBuildDir = Join-Path $RepoRoot 'build\tests'
-$QtPrefix = if ($env:AURAPIN_QT_PREFIX) { $env:AURAPIN_QT_PREFIX } elseif ($env:QT_PREFIX) { $env:QT_PREFIX } else { 'E:\tools\Qt\6.9.3\msvc2022_64' }
+
+$QtPrefix = $null
+foreach ($candidate in @($env:AURAPIN_QT_PREFIX, $env:QT_ROOT_DIR, $env:QT_PREFIX)) {
+    if (-not [string]::IsNullOrWhiteSpace($candidate)) {
+        $QtPrefix = $candidate.Trim().TrimEnd('\', '/')
+        break
+    }
+}
+if (-not $QtPrefix) {
+    $mocCmd = Get-Command moc.exe -ErrorAction SilentlyContinue
+    if ($mocCmd) {
+        $QtPrefix = Split-Path -Parent (Split-Path -Parent $mocCmd.Source)
+    } else {
+        $QtPrefix = 'E:\tools\Qt\6.9.3\msvc2022_64'
+    }
+}
+Write-Host "==> Using Qt prefix: $QtPrefix"
+if (-not (Test-Path (Join-Path $QtPrefix 'bin\moc.exe'))) {
+    throw "Qt moc.exe not found under '$QtPrefix'. Set AURAPIN_QT_PREFIX or QT_ROOT_DIR."
+}
+
 $MsvcSetup = if ($env:AURAPIN_MSVC_SETUP) { $env:AURAPIN_MSVC_SETUP } else { 'E:\tools\msvc\setup_x64.bat' }
 
-if (Test-Path $MsvcSetup) {
-    $envLines = cmd /c "`"$MsvcSetup`" >nul && set"
-    foreach ($line in $envLines) {
-        $idx = $line.IndexOf('=')
-        if ($idx -gt 0) {
-            [System.Environment]::SetEnvironmentVariable(
-                $line.Substring(0, $idx),
-                $line.Substring($idx + 1),
-                'Process'
-            )
+if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
+    if (Test-Path $MsvcSetup) {
+        $envLines = & cmd.exe /d /s /c "call `"$MsvcSetup`" >nul && set"
+        if ($LASTEXITCODE -ne 0) {
+            throw "Failed to load $MsvcSetup (exit $LASTEXITCODE)"
         }
+        foreach ($line in $envLines) {
+            $idx = $line.IndexOf('=')
+            if ($idx -gt 0) {
+                [System.Environment]::SetEnvironmentVariable(
+                    $line.Substring(0, $idx),
+                    $line.Substring($idx + 1),
+                    'Process'
+                )
+            }
+        }
+    } else {
+        throw "MSVC compiler (cl.exe) not found. Set AURAPIN_MSVC_SETUP or run inside ilammy/msvc-dev-cmd / VS Developer shell."
     }
-} elseif (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
-    throw "MSVC compiler not found. Set AURAPIN_MSVC_SETUP or launch from a Visual Studio Developer shell."
 }
 
 $extraPaths = @("$QtPrefix\bin", $env:AURAPIN_CMAKE_BIN, 'E:\tools\cmake\bin') | Where-Object { $_ -and (Test-Path $_) }

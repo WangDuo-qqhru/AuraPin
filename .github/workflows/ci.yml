@@ -34,6 +34,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Setup MSVC x64
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
       - name: Install Qt 6.9.3
         uses: jurplel/install-qt-action@v4
         with:
@@ -53,8 +58,8 @@ jobs:
       - name: Run unit tests
         shell: pwsh
         env:
-          AURAPIN_QT_PREFIX: ${{ env.Qt6_DIR }}
-          AURAPIN_MSVC_SETUP: 'C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat'
+          CI: 'true'
+          AURAPIN_QT_PREFIX: ${{ env.QT_ROOT_DIR }}
           QT_QPA_PLATFORM: offscreen
         run: |
           powershell -ExecutionPolicy Bypass -File .\scripts\run-tests.ps1
@@ -62,8 +67,7 @@ jobs:
       - name: Build Release and verify CLI version
         shell: pwsh
         env:
-          AURAPIN_QT_PREFIX: ${{ env.Qt6_DIR }}
-          AURAPIN_MSVC_SETUP: 'C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat'
+          AURAPIN_QT_PREFIX: ${{ env.QT_ROOT_DIR }}
         run: |
           powershell -ExecutionPolicy Bypass -File .\scripts\build-release.ps1 -Reconfigure
           .\dist\AuraPin-cli.exe --version
