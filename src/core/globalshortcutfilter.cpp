@@ -5,12 +5,16 @@
 #ifndef AURAPIN_HOTKEY_TEST_ONLY
 #include "core/flameshot.h"
 #include "core/flameshotdaemon.h"
+#include <QApplication>
+#include <QWidget>
 #endif
 #include "utils/liquidglasstheme.h"
 
 #include <QKeySequence>
+#include <QMetaObject>
 #include <QSettings>
 #include <QStringList>
+#include <QTimer>
 #include <qt_windows.h>
 
 namespace {
@@ -19,6 +23,17 @@ constexpr int kHotkeyIdPrintScreen = 1;
 constexpr int kHotkeyIdCapture = 3;
 constexpr int kHotkeyIdPin = 4;
 constexpr int kHotkeyIdLanSend = 5;
+constexpr wchar_t kHotkeyWindowClass[] = L"AuraPinHotkeyMsgWin";
+
+#ifndef PBT_APMRESUMEAUTOMATIC
+#define PBT_APMRESUMEAUTOMATIC 0x0012
+#endif
+#ifndef PBT_APMRESUMESUSPEND
+#define PBT_APMRESUMESUSPEND 0x0007
+#endif
+#ifndef PBT_APMRESUMECRITICAL
+#define PBT_APMRESUMECRITICAL 0x0006
+#endif
 
 #ifndef MOD_NOREPEAT
 #define MOD_NOREPEAT 0x4000
@@ -185,35 +200,134 @@ quint32 parseTokenVk(const QString& upper)
     return 0;
 }
 
+LRESULT CALLBACK hotkeyWndProc(HWND hwnd,
+                                 UINT msg,
+                                 WPARAM wParam,
+                                 LPARAM lParam)
+{
+    if (msg == WM_NCCREATE) {
+        auto* cs = reinterpret_cast<CREATESTRUCTW*>(lParam);
+        if (cs && cs->lpCreateParams) {
+            SetWindowLongPtrW(
+              hwnd,
+              GWLP_USERDATA,
+              reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
+        }
+        return DefWindowProcW(hwnd, msg, wParam, lParam);
+    }
+
+    auto* self = reinterpret_cast<GlobalShortcutFilter*>(
+      GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (!self) {
+        return DefWindowProcW(hwnd, msg, wParam, lParam);
+    }
+
+    if (msg == WM_HOTKEY) {
+        const int id = static_cast<int>(wParam);
+        QMetaObject::invokeMethod(
+          self,
+          [self, id]() { self->dispatchHotkey(id); },
+          Qt::QueuedConnection);
+        return 0;
+    }
+
+    if (msg == WM_POWERBROADCAST &&
+        (wParam == PBT_APMRESUMEAUTOMATIC || wParam == PBT_APMRESUMESUSPEND ||
+         wParam == PBT_APMRESUMECRITICAL)) {
+        QTimer::singleShot(800, self, [self]() { self->reloadHotkeys(); });
+        return TRUE;
+    }
+
+    if (self->taskbarCreatedMsg() != 0 && msg == self->taskbarCreatedMsg()) {
+        QTimer::singleShot(800, self, [self]() {
+            self->reloadHotkeys();
+            emit self->taskbarRecreated();
+        });
+        return 0;
+    }
+
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
 } // namespace
 
 GlobalShortcutFilter::GlobalShortcutFilter(QObject* parent)
   : QObject(parent)
 {
+    createMessageWindow();
     reloadHotkeys();
 }
 
 GlobalShortcutFilter::~GlobalShortcutFilter()
 {
     unregisterAll();
+    destroyMessageWindow();
+}
+
+void GlobalShortcutFilter::createMessageWindow()
+{
+    if (m_msgHwnd) {
+        return;
+    }
+    const HINSTANCE hInst = GetModuleHandleW(nullptr);
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = hotkeyWndProc;
+    wc.hInstance = hInst;
+    wc.lpszClassName = kHotkeyWindowClass;
+    if (!RegisterClassExW(&wc)) {
+        const DWORD err = GetLastError();
+        if (err != ERROR_CLASS_ALREADY_EXISTS) {
+            return;
+        }
+    }
+
+    m_taskbarCreatedMsg = RegisterWindowMessageW(L"TaskbarCreated");
+
+    // 使用 0x0 WS_POPUP 隐藏顶级窗口（不用 HWND_MESSAGE，以便接收电源唤醒与 TaskbarCreated 广播）
+    HWND hwnd = CreateWindowExW(0,
+                                kHotkeyWindowClass,
+                                L"AuraPinHotkeyBridge",
+                                WS_POPUP,
+                                0,
+                                0,
+                                0,
+                                0,
+                                nullptr,
+                                nullptr,
+                                hInst,
+                                this);
+    m_msgHwnd = hwnd;
+}
+
+void GlobalShortcutFilter::destroyMessageWindow()
+{
+    if (!m_msgHwnd) {
+        return;
+    }
+    HWND hwnd = static_cast<HWND>(m_msgHwnd);
+    m_msgHwnd = nullptr;
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+    DestroyWindow(hwnd);
 }
 
 void GlobalShortcutFilter::unregisterAll()
 {
+    HWND hwnd = static_cast<HWND>(m_msgHwnd);
     if (m_printScreenRegistered) {
-        UnregisterHotKey(NULL, kHotkeyIdPrintScreen);
+        UnregisterHotKey(hwnd, kHotkeyIdPrintScreen);
         m_printScreenRegistered = false;
     }
     if (m_captureRegistered) {
-        UnregisterHotKey(NULL, kHotkeyIdCapture);
+        UnregisterHotKey(hwnd, kHotkeyIdCapture);
         m_captureRegistered = false;
     }
     if (m_pinRegistered) {
-        UnregisterHotKey(NULL, kHotkeyIdPin);
+        UnregisterHotKey(hwnd, kHotkeyIdPin);
         m_pinRegistered = false;
     }
     if (m_lanSendRegistered) {
-        UnregisterHotKey(NULL, kHotkeyIdLanSend);
+        UnregisterHotKey(hwnd, kHotkeyIdLanSend);
         m_lanSendRegistered = false;
     }
 }
@@ -390,9 +504,10 @@ GlobalShortcutFilter::HotkeyRegisterResult GlobalShortcutFilter::reloadHotkeys()
     const QString pinSeq = loadPinHotkey();
     const QString lanSeq = loadLanSendHotkey();
     const bool enablePrtScr = loadPrintScreenEnabled();
+    HWND hwnd = static_cast<HWND>(m_msgHwnd);
 
     if (enablePrtScr) {
-        if (RegisterHotKey(NULL,
+        if (RegisterHotKey(hwnd,
                            kHotkeyIdPrintScreen,
                            MOD_NOREPEAT,
                            VK_SNAPSHOT)) {
@@ -414,7 +529,7 @@ GlobalShortcutFilter::HotkeyRegisterResult GlobalShortcutFilter::reloadHotkeys()
             out.captureOk = false;
             errs.append(QStringLiteral("截图快捷键格式无效：%1").arg(capSeq));
         } else if (RegisterHotKey(
-                     NULL, kHotkeyIdCapture, cap.mods | MOD_NOREPEAT, cap.vk)) {
+                     hwnd, kHotkeyIdCapture, cap.mods | MOD_NOREPEAT, cap.vk)) {
             m_captureRegistered = true;
             out.captureOk = true;
         } else {
@@ -431,7 +546,7 @@ GlobalShortcutFilter::HotkeyRegisterResult GlobalShortcutFilter::reloadHotkeys()
             out.pinOk = false;
             errs.append(QStringLiteral("贴图快捷键格式无效：%1").arg(pinSeq));
         } else if (RegisterHotKey(
-                     NULL, kHotkeyIdPin, pin.mods | MOD_NOREPEAT, pin.vk)) {
+                     hwnd, kHotkeyIdPin, pin.mods | MOD_NOREPEAT, pin.vk)) {
             m_pinRegistered = true;
             out.pinOk = true;
         } else {
@@ -448,7 +563,7 @@ GlobalShortcutFilter::HotkeyRegisterResult GlobalShortcutFilter::reloadHotkeys()
             out.lanSendOk = false;
             errs.append(QStringLiteral("快传快捷键格式无效：%1").arg(lanSeq));
         } else if (RegisterHotKey(
-                     NULL, kHotkeyIdLanSend, lan.mods | MOD_NOREPEAT, lan.vk)) {
+                     hwnd, kHotkeyIdLanSend, lan.mods | MOD_NOREPEAT, lan.vk)) {
             m_lanSendRegistered = true;
             out.lanSendOk = true;
         } else {
@@ -461,6 +576,26 @@ GlobalShortcutFilter::HotkeyRegisterResult GlobalShortcutFilter::reloadHotkeys()
     return out;
 }
 
+void GlobalShortcutFilter::dispatchHotkey(int hotkeyId)
+{
+#ifndef AURAPIN_HOTKEY_TEST_ONLY
+    while (QWidget* popup = QApplication::activePopupWidget()) {
+        popup->hide();
+        popup->close();
+    }
+    if (hotkeyId == kHotkeyIdPrintScreen || hotkeyId == kHotkeyIdCapture) {
+        Flameshot::instance()->requestCapture(
+          CaptureRequest(CaptureRequest::GRAPHICAL_MODE));
+    } else if (hotkeyId == kHotkeyIdPin) {
+        FlameshotDaemon::pinFromClipboard();
+    } else if (hotkeyId == kHotkeyIdLanSend) {
+        FlameshotDaemon::sendClipboardToLan();
+    }
+#else
+    Q_UNUSED(hotkeyId)
+#endif
+}
+
 bool GlobalShortcutFilter::nativeEventFilter(const QByteArray& eventType,
                                              void* message,
                                              qintptr* result)
@@ -468,24 +603,14 @@ bool GlobalShortcutFilter::nativeEventFilter(const QByteArray& eventType,
     Q_UNUSED(eventType)
     Q_UNUSED(result)
 
+    if (m_msgHwnd) {
+        return false;
+    }
+
     MSG* msg = static_cast<MSG*>(message);
     if (msg && msg->message == WM_HOTKEY) {
-#ifndef AURAPIN_HOTKEY_TEST_ONLY
-        const int id = static_cast<int>(msg->wParam);
-        if (id == kHotkeyIdPrintScreen || id == kHotkeyIdCapture) {
-            Flameshot::instance()->requestCapture(
-              CaptureRequest(CaptureRequest::GRAPHICAL_MODE));
-            return true;
-        }
-        if (id == kHotkeyIdPin) {
-            FlameshotDaemon::pinFromClipboard();
-            return true;
-        }
-        if (id == kHotkeyIdLanSend) {
-            FlameshotDaemon::sendClipboardToLan();
-            return true;
-        }
-#endif
+        dispatchHotkey(static_cast<int>(msg->wParam));
+        return true;
     }
     return false;
 }

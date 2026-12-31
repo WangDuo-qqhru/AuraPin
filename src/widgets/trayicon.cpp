@@ -12,12 +12,17 @@
 #include "widgets/delaycountdownwidget.h"
 
 #include <QApplication>
+#include <QCursor>
+#include <QEvent>
 #include <QGuiApplication>
 #include <QMenu>
 #include <QScreen>
 #include <QTimer>
 #include <QUrl>
 #include <QVersionNumber>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
 
 #if defined(Q_OS_MACOS)
 #include <QOperatingSystemVersion>
@@ -32,14 +37,11 @@ TrayIcon::TrayIcon(QObject* parent)
 
     setToolTip(QStringLiteral("AuraPin 极光贴图"));
 #if defined(Q_OS_MACOS)
-    // Because of the following issues on MacOS "Catalina":
-    // https://bugreports.qt.io/browse/QTBUG-86393
-    // https://developer.apple.com/forums/thread/126072
     auto currentMacOsVersion = QOperatingSystemVersion::current();
     if (currentMacOsVersion >= QOperatingSystemVersion::MacOSBigSur) {
         setContextMenu(m_menu);
     }
-#else
+#elif !defined(Q_OS_WIN)
     setContextMenu(m_menu);
 #endif
     QIcon icon =
@@ -55,9 +57,6 @@ TrayIcon::TrayIcon(QObject* parent)
 
 #if defined(Q_OS_MACOS)
     if (currentMacOsVersion < QOperatingSystemVersion::MacOSBigSur) {
-        // Because of the following issues on MacOS "Catalina":
-        // https://bugreports.qt.io/browse/QTBUG-86393
-        // https://developer.apple.com/forums/thread/126072
         auto trayIconActivated = [this](QSystemTrayIcon::ActivationReason r) {
             if (m_menu->isVisible()) {
                 m_menu->hide();
@@ -70,7 +69,10 @@ TrayIcon::TrayIcon(QObject* parent)
 #else
     connect(this, &TrayIcon::activated, this, [this](ActivationReason r) {
         if (r == Trigger) {
+            hideAllPopups();
             startGuiCapture();
+        } else if (r == Context) {
+            showContextMenuSafely();
         }
     });
 #endif
@@ -105,18 +107,8 @@ void TrayIcon::initMenu()
 {
     m_menu = new QMenu();
     m_menu->setStyleSheet(LiquidGlass::menuStyleSheet(LiquidGlass::currentPalette()));
-    connect(m_menu, &QMenu::aboutToShow, this, [this]() {
-        m_menu->setStyleSheet(
-          LiquidGlass::menuStyleSheet(LiquidGlass::currentPalette()));
-        if (m_delayMenu) {
-            m_delayMenu->setStyleSheet(
-              LiquidGlass::menuStyleSheet(LiquidGlass::currentPalette()));
-        }
-        if (m_screenMenu) {
-            m_screenMenu->setStyleSheet(
-              LiquidGlass::menuStyleSheet(LiquidGlass::currentPalette()));
-        }
-    });
+    LiquidGlass::prepareMenuForPopup(m_menu);
+    m_menu->installEventFilter(this);
 
     m_captureAction = new QAction(QStringLiteral("立即截图 (Ctrl+1)"), this);
     updateCaptureActionShortcut();
@@ -214,6 +206,7 @@ void TrayIcon::initMenu()
     m_delayMenu = new QMenu(QStringLiteral("延迟截图"), m_menu);
     m_delayMenu->setStyleSheet(
       LiquidGlass::menuStyleSheet(LiquidGlass::currentPalette()));
+    LiquidGlass::prepareMenuForPopup(m_delayMenu);
     for (int sec : { 3, 5, 10 }) {
         QAction* act =
           m_delayMenu->addAction(QStringLiteral("延迟 %1 秒截图").arg(sec));
@@ -261,6 +254,7 @@ void TrayIcon::initScreenMenu()
     m_screenMenu = new QMenu(QStringLiteral("选择屏幕截图"));
     m_screenMenu->setStyleSheet(
       LiquidGlass::menuStyleSheet(LiquidGlass::currentPalette()));
+    LiquidGlass::prepareMenuForPopup(m_screenMenu);
 
     QList<QAction*> actions = m_menu->actions();
     int index = actions.indexOf(m_captureAction);
@@ -320,4 +314,74 @@ void TrayIcon::startDelayedCapture(int seconds)
             &TrayIcon::startGuiCapture);
     m_delayCountdown->show();
     m_delayCountdown->raise();
+}
+
+bool TrayIcon::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == m_menu &&
+        (event->type() == QEvent::WindowDeactivate ||
+         event->type() == QEvent::ApplicationDeactivate)) {
+        if (m_menu->isVisible()) {
+            m_menu->hide();
+        }
+    }
+    return QSystemTrayIcon::eventFilter(watched, event);
+}
+
+void TrayIcon::hideAllPopups()
+{
+    if (m_menu && m_menu->isVisible()) {
+        m_menu->hide();
+    }
+    while (QWidget* popup = QApplication::activePopupWidget()) {
+        popup->hide();
+        popup->close();
+    }
+}
+
+void TrayIcon::showContextMenuSafely()
+{
+    if (!m_menu) {
+        return;
+    }
+    hideAllPopups();
+
+    const QPoint cursorPos = QCursor::pos();
+    QTimer::singleShot(0, this, [this, cursorPos]() {
+        if (!m_menu) {
+            return;
+        }
+        LiquidGlass::prepareMenuForPopup(m_menu);
+        m_menu->ensurePolished();
+        m_menu->adjustSize();
+
+        QPoint pos = cursorPos;
+        QScreen* scr = QGuiApplication::screenAt(cursorPos);
+        if (!scr) {
+            scr = QGuiApplication::primaryScreen();
+        }
+        if (scr) {
+            const QRect avail = scr->availableGeometry();
+            const QSize sz = m_menu->sizeHint();
+            if (pos.x() + sz.width() > avail.right()) {
+                pos.setX(avail.right() - sz.width() - 4);
+            }
+            if (pos.y() + sz.height() > avail.bottom()) {
+                pos.setY(avail.bottom() - sz.height() - 4);
+            }
+            pos.setX(qMax(avail.left() + 4, pos.x()));
+            pos.setY(qMax(avail.top() + 4, pos.y()));
+        }
+
+        m_menu->popup(pos);
+#ifdef Q_OS_WIN
+        if (const HWND hwnd = reinterpret_cast<HWND>(m_menu->winId())) {
+            SetForegroundWindow(hwnd);
+            PostMessageW(hwnd, WM_NULL, 0, 0);
+        }
+#endif
+        m_menu->raise();
+        m_menu->activateWindow();
+        m_menu->update();
+    });
 }

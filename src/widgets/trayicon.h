@@ -13,11 +13,16 @@ public:
     TrayIcon(QObject* parent = nullptr);
     virtual ~TrayIcon();
 
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
 private:
     void initTrayIcon();
     void initMenu();
     void initScreenMenu();
     void updateCaptureActionShortcut();
+    void hideAllPopups();
+    void showContextMenuSafely();
 
     void startGuiCapture();
     void startGuiCaptureOnScreen(int screenIndex);

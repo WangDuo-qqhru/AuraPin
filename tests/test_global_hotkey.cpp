@@ -72,6 +72,14 @@ private slots:
             QFile::remove(iniPath);
         }
     }
+
+    void testMessageWindowLifecycleAndReload()
+    {
+        GlobalShortcutFilter filter;
+        QVERIFY(filter.hasMessageWindow());
+        const auto res = filter.reloadHotkeys();
+        Q_UNUSED(res)
+    }
 };
 
 QTEST_MAIN(TestGlobalHotkey)

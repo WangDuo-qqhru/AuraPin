@@ -33,11 +33,18 @@ public:
     ~GlobalShortcutFilter() override;
 
     HotkeyRegisterResult reloadHotkeys();
+    bool hasMessageWindow() const { return m_msgHwnd != nullptr; }
+    quint32 taskbarCreatedMsg() const { return m_taskbarCreatedMsg; }
+    void dispatchHotkey(int hotkeyId);
 
     bool nativeEventFilter(const QByteArray& eventType,
                            void* message,
                            qintptr* result) override;
 
+signals:
+    void taskbarRecreated();
+
+public:
     static ParsedHotkey parseKeySequence(const QString& seqText);
     static QString loadCaptureHotkey();
     static QString loadPinHotkey();
@@ -52,8 +59,12 @@ public:
                             const QString& lanSendSeq);
 
 private:
+    void createMessageWindow();
+    void destroyMessageWindow();
     void unregisterAll();
 
+    void* m_msgHwnd{ nullptr };
+    quint32 m_taskbarCreatedMsg{ 0 };
     bool m_printScreenRegistered{ false };
     bool m_captureRegistered{ false };
     bool m_pinRegistered{ false };

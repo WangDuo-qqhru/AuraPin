@@ -3,6 +3,17 @@
 本项目遵循 [语义化版本 (SemVer)](https://semver.org/lang/zh-CN/) 与 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 规范。
 **版本保留策略**：每次功能更新均递增版本号，并在 `release/` 目录与 Git Tag 中完整保留历代历史版本安装包。
 
+## [3.0.1] - 2026-12-31
+
+### 稳定性彻底修复 (Win11 Tray Black Popup Fix & Self-Healing Hotkeys)
+- **彻底根治 Windows 11 托盘菜单黑屏僵死与左键无响应**：
+  - 将 `LiquidGlass::menuStyleSheet` 改为不透明浅蓝白底色 `#F7FAFF` 并配合 `prepareMenuForPopup` 原生圆角，彻底消除 Win11 `SaveBits` 首帧未合成导致的纯黑矩形块；
+  - Windows 上改由 `TrayIcon::activated` 显式接管右键弹出（按微软 KB135788 规范调用 `SetForegroundWindow` + `PostMessage(WM_NULL)` 并加装失焦自动隐藏过滤器），左键点击先清残留弹窗再立即触发截图，不再互相卡死。
+- **重构全局热键为专属 Win32 隐藏消息窗口 (`GlobalShortcutFilter`)**：
+  - 将 `RegisterHotKey(NULL, ...)` 升级为绑定到专属 `0×0` 不可见顶级窗口，彻底杜绝弹窗/模态循环期间 `WM_HOTKEY` 被消息泵丢弃；
+  - 监听 `WM_POWERBROADCAST` 休眠唤醒与 `TaskbarCreated` 资源管理器重启广播，自动重注册全局热键与恢复托盘图标；触发热键前自动清理残留弹出菜单。
+- **加固截图启动 (`Flameshot::gui`)**：进入截图前主动关闭残留 `activePopupWidget()`，将模态框等待中的 `QThread::msleep` 改为非阻塞事件派发，并在显示截图遮罩后强制置顶激活。
+
 ## [3.0.0] - 2026-12-31
 
 ### 局域网跨电脑传图与传字 (LAN Cross-Device Drop & AES-256-GCM Security)

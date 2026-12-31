@@ -956,6 +956,15 @@ void FlameshotDaemon::initTrayIcon()
     if (!m_globalShortcutFilter) {
         m_globalShortcutFilter = new GlobalShortcutFilter(this);
         qApp->installNativeEventFilter(m_globalShortcutFilter);
+        connect(m_globalShortcutFilter,
+                &GlobalShortcutFilter::taskbarRecreated,
+                this,
+                [this]() {
+                    if (!ConfigHandler().disabledTrayIcon() && m_trayIcon) {
+                        m_trayIcon->hide();
+                        m_trayIcon->show();
+                    }
+                });
     }
 #endif
     ensureLanShareService();

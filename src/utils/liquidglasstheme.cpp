@@ -10,6 +10,7 @@
 #include <QImage>
 #include <QLinearGradient>
 #include <QListView>
+#include <QMenu>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPalette>
@@ -632,21 +633,40 @@ void styleComboBox(QComboBox* combo)
     }
 }
 
+void prepareMenuForPopup(QMenu* menu)
+{
+    if (!menu) {
+        return;
+    }
+    menu->setAutoFillBackground(true);
+    QPalette mPal = menu->palette();
+    mPal.setColor(QPalette::Window, QColor(0xF7, 0xFA, 0xFF));
+    mPal.setColor(QPalette::Base, QColor(0xF7, 0xFA, 0xFF));
+    mPal.setColor(QPalette::WindowText, QColor(0x0D, 0x18, 0x29));
+    mPal.setColor(QPalette::Text, QColor(0x0D, 0x18, 0x29));
+    menu->setPalette(mPal);
+
+#ifdef Q_OS_WIN
+    if (menu->winId()) {
+        const HWND hwnd = reinterpret_cast<HWND>(menu->winId());
+        const DWORD cornerPref = 2; // DWMWCP_ROUND
+        DwmSetWindowAttribute(hwnd, 33, &cornerPref, sizeof(cornerPref));
+    }
+#endif
+}
+
 QString menuStyleSheet(const Palette& pal)
 {
+    // 非分层 QMenu 使用不透明浅蓝白底色，彻底避免 Win11 SaveBits 首帧变纯黑矩形
     const QString bg =
-      pal.isLiquid
-        ? (pal.dark ? QStringLiteral("rgba(22, 30, 46, 224)")
-                    : QStringLiteral("rgba(248, 251, 255, 232)"))
-        : (pal.dark ? QStringLiteral("rgba(10, 15, 30, 236)")
-                    : QStringLiteral("rgba(244, 249, 255, 242)"));
-    const QString border = pal.outerBorder.name(QColor::HexArgb);
+      pal.dark ? QStringLiteral("#182234") : QStringLiteral("#F7FAFF");
+    const QString border = QStringLiteral("#C9DDF4");
     const QString text = pal.textPrimary.name();
     const QString disabledText = pal.textSecondary.name();
     const QString selBg = pal.accentSoft.name(QColor::HexArgb);
     const QString selText = pal.accent.name();
     const QString sep = pal.divider.name(QColor::HexArgb);
-    const int radius = pal.isLiquid ? 12 : 8;
+    const int radius = 6;
 
     return QStringLiteral(
              "QMenu {"

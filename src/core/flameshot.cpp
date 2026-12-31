@@ -161,20 +161,21 @@ CaptureWidget* Flameshot::gui(const CaptureRequest& req)
 #endif
 
     if (nullptr == m_captureWindow) {
-        // TODO is this unnecessary now?
-        int timeout = 5000; // 5 seconds
-        const int delay = 100;
-        QWidget* modalWidget = nullptr;
-        for (; timeout >= 0; timeout -= delay) {
-            modalWidget = qApp->activeModalWidget();
+        while (QWidget* popup = qApp->activePopupWidget()) {
+            popup->hide();
+            popup->close();
+        }
+
+        for (int attempt = 0; attempt < 10; ++attempt) {
+            QWidget* modalWidget = qApp->activeModalWidget();
             if (nullptr == modalWidget) {
                 break;
             }
             modalWidget->close();
             modalWidget->deleteLater();
-            QThread::msleep(delay);
+            qApp->processEvents(QEventLoop::AllEvents, 30);
         }
-        if (0 == timeout) {
+        if (qApp->activeModalWidget() != nullptr) {
             QMessageBox::warning(
               nullptr, tr("Error"), tr("Unable to close active modal widgets"));
             return nullptr;
@@ -184,6 +185,8 @@ CaptureWidget* Flameshot::gui(const CaptureRequest& req)
 
 #ifdef Q_OS_WIN
         m_captureWindow->show();
+        m_captureWindow->raise();
+        m_captureWindow->activateWindow();
 #elif defined(Q_OS_MACOS)
         if (ConfigHandler().useNativeFullscreen()) {
             m_captureWindow->showFullScreen();
