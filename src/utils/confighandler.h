@@ -68,6 +68,7 @@ public:
 
     static ConfigHandler* getInstance();
     static void invalidateCache();
+    static void flushToDisk();
 
     // Definitions of getters and setters for config options
     // Some special cases are implemented regularly, without the macro

@@ -20,7 +20,7 @@ protected:
 private:
     void initTrayIcon();
     void initMenu();
-    void initScreenMenu();
+    void rebuildScreenMenu();
     void updateCaptureActionShortcut();
     void hideAllPopups();
     void showContextMenuSafely();

@@ -297,6 +297,19 @@ private slots:
             QVERIFY(timer.elapsed() < 150);
         }
     }
+
+    void testAsyncMergeAfterSetScreenshot()
+    {
+        QImage img(1280, 720, QImage::Format_RGB32);
+        img.fill(Qt::white);
+
+        QElapsedTimer timer;
+        timer.start();
+        SmartRegionDetector detector;
+        detector.captureDesktopWindows();
+        detector.setScreenshotImage(img, 1.0, QPoint(0, 0));
+        QVERIFY(timer.elapsed() < 250);
+    }
 };
 
 QTEST_MAIN(TestSmartRegionDetector)

@@ -33,7 +33,7 @@ TrayIcon::TrayIcon(QObject* parent)
   , m_screenMenu(nullptr)
 {
     initMenu();
-    initScreenMenu();
+    rebuildScreenMenu();
 
     setToolTip(QStringLiteral("AuraPin 极光贴图"));
 #if defined(Q_OS_MACOS)
@@ -96,6 +96,15 @@ TrayIcon::TrayIcon(QObject* parent)
             &ConfigHandler::fileChanged,
             this,
             [this]() { updateCaptureActionShortcut(); });
+
+    if (qApp) {
+        connect(qApp, &QGuiApplication::screenAdded, this, [this](QScreen*) {
+            rebuildScreenMenu();
+        });
+        connect(qApp, &QGuiApplication::screenRemoved, this, [this](QScreen*) {
+            rebuildScreenMenu();
+        });
+    }
 }
 
 TrayIcon::~TrayIcon()
@@ -151,11 +160,11 @@ void TrayIcon::initMenu()
                            : QStringLiteral("跨电脑快传... (%1)").arg(lanKey));
 #endif
     });
-    connect(pinClipboardAction, &QAction::triggered, this, []() {
-        QTimer::singleShot(80, []() { FlameshotDaemon::pinFromClipboard(); });
+    connect(pinClipboardAction, &QAction::triggered, this, [this]() {
+        QTimer::singleShot(80, this, []() { FlameshotDaemon::pinFromClipboard(); });
     });
-    connect(lanSendAction, &QAction::triggered, this, []() {
-        QTimer::singleShot(80, []() { FlameshotDaemon::sendClipboardToLan(); });
+    connect(lanSendAction, &QAction::triggered, this, [this]() {
+        QTimer::singleShot(80, this, []() { FlameshotDaemon::sendClipboardToLan(); });
     });
 
     auto* restorePinsAction =
@@ -243,15 +252,23 @@ void TrayIcon::updateCaptureActionShortcut()
 #endif
 }
 
-void TrayIcon::initScreenMenu()
+void TrayIcon::rebuildScreenMenu()
 {
 #ifndef Q_OS_MACOS
+    if (m_screenMenu) {
+        if (m_menu) {
+            m_menu->removeAction(m_screenMenu->menuAction());
+        }
+        m_screenMenu->deleteLater();
+        m_screenMenu = nullptr;
+    }
+
     const QList<QScreen*> screens = QGuiApplication::screens();
     if (screens.size() <= 1) {
         return;
     }
 
-    m_screenMenu = new QMenu(QStringLiteral("选择屏幕截图"));
+    m_screenMenu = new QMenu(QStringLiteral("选择屏幕截图"), m_menu);
     m_screenMenu->setStyleSheet(
       LiquidGlass::menuStyleSheet(LiquidGlass::currentPalette()));
     LiquidGlass::prepareMenuForPopup(m_screenMenu);

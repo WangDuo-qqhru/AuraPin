@@ -3,6 +3,26 @@
 本项目遵循 [语义化版本 (SemVer)](https://semver.org/lang/zh-CN/) 与 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 规范。
 **版本保留策略**：每次功能更新均递增版本号，并在 `release/` 目录与 Git Tag 中完整保留历代历史版本安装包。
 
+## [3.1.0] - 2026-12-31
+
+### 全链路稳定性专项加固 (Long-Running Stability & Self-Healing)
+- **局域网互传内存安全与连接健壮性 (`LanShareService` / `LanReceivePrompt`)**：
+  - 修复 `sendFrameToPeer()` 在超时/报错重入时的 Use-After-Free 裸指针隐患，改用 `std::shared_ptr` 状态与 `QPointer` 生命周期保护；服务停止时主动清理在途出站连接；
+  - 入站单帧解析完成后立即断开 `readyRead` 防重入；对端中途断线时自动清理 `m_pendingTransfers` 并发射 `incomingConfirmationCancelled` 自动关闭桌面确认卡；
+  - `LanReceivePrompt` 补充 `closeEvent` 兜底拒绝释放并发槽位，并支持多确认卡自下而上垂直错位排布。
+- **截图唤醒重入锁与设置窗置顶 (`Flameshot`)**：
+  - `Flameshot::gui()` 新增 `m_enteringGui` 重入锁并在发现不可见残留 `CaptureWidget` 时自动销毁重建；已打开且可见的 `config()` / `info()` 窗口再次点击时自动 `showNormal() + raise() + activateWindow()`。
+- **吸附引擎后台线程防泄漏与退出保护 (`SmartRegionDetector`)**：
+  - 修复 `ElementFromPointBuildCache` 父链遍历循环退出时遗漏 `cur->Release()` 的 COM 引用泄漏；增加 `markApplicationShuttingDown()` 退出原子标志与最多 2 个后台 UIA 工作线程并发限制；修复后台结果早于 `setScreenshotImage()` 到达时被吞掉的竞态。
+- **系统状态切换自愈与热插拔适配 (`GlobalShortcutFilter` / `TrayIcon` / `FlameshotDaemon`)**：
+  - Windows 热键消息窗口新增 `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` 并通过 `WTSRegisterSessionNotification` 监听锁屏解锁 (`WTS_SESSION_UNLOCK`)、本地/远程桌面切回与 `WM_ENDSESSION` 关机落盘；唤醒/解锁后自动重注册全局热键并自检恢复 `LanShareService`；
+  - `explorer.exe` 重启收到 `TaskbarCreated` 后，托盘图标按 `800ms -> 2500ms -> 5000ms` 进行最多 3 次可用性重试恢复；
+  - `TrayIcon` 监听 `screenAdded` / `screenRemoved` 动态重建多显示器截图子菜单。
+- **异步 OCR 休眠、剪贴板占用重试与离线诊断 (`RapidOcrEngine` / `CrashDiag` / `ConfigHandler`)**：
+  - `RapidOcrEngine` 空闲自动休眠改用非阻塞管道关闭 + `500ms` 异步超时强杀，彻底消除主线程最高 `1.6s` 的同步阻塞；
+  - Windows 剪贴板写入图片与文本新增短暂被占用时的非阻塞重试（`40ms / 100ms / 200ms`），并补齐图片/文本贴图右键菜单 `LiquidGlass::prepareMenuForPopup()`；
+  - 新增纯离线轻量诊断日志 `CrashDiag`（`%LOCALAPPDATA%\AuraPin\logs\aurapin-diag.log`，256 KB 滚动上限，绝不记录截图或剪贴板内容）及退出/关机 `ConfigHandler::flushToDisk()` 强制落盘。
+
 ## [3.0.2] - 2026-12-31
 
 ### 彻底根治主线程 UIA 死锁与唤醒卡顿 (Async MTA UIA & Instant Wakeup)

@@ -8,6 +8,8 @@
 #include <QColor>
 #include <QImage>
 #include <QSignalSpy>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
 
@@ -260,6 +262,77 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(roomTxSpy.count(), 1, 5000);
         QCOMPARE(roomTxSpy.at(0).at(0).toBool(), false);
         QCOMPARE(roomRxSpy.count(), 0);
+    }
+
+    void testOutboundFailureNoUseAfterFree()
+    {
+        // 向本地未监听端口快速并发发起发送，验证错误回调路径无 UAF 崩溃且正确发出 sendFinished(false)
+        LanShareService sender(nullptr, false);
+        sender.setIsolatedProfileForTests(
+          QStringLiteral("dev-uaf"),
+          QStringLiteral("UAF-Test-PC"),
+          LanShareConfig::ReceivePolicy::ConfirmFirst);
+        QVERIFY(sender.start());
+
+        QTcpServer tmpServer;
+        QVERIFY(tmpServer.listen(QHostAddress::LocalHost, 0));
+        const quint16 deadPort = tmpServer.serverPort();
+        tmpServer.close();
+
+        LanProtocol::PeerInfo deadPeer;
+        deadPeer.deviceId = QStringLiteral("dev-dead");
+        deadPeer.deviceName = QStringLiteral("DeadPeer");
+        deadPeer.address = QStringLiteral("127.0.0.1");
+        deadPeer.tcpPort = deadPort;
+
+        QSignalSpy txSpy(&sender, &LanShareService::sendFinished);
+        sender.sendText(deadPeer, QStringLiteral("msg-1"));
+        sender.sendText(deadPeer, QStringLiteral("msg-2"));
+        QTRY_COMPARE_WITH_TIMEOUT(txSpy.count(), 2, 8000);
+        QCOMPARE(txSpy.at(0).at(0).toBool(), false);
+        QCOMPARE(txSpy.at(1).at(0).toBool(), false);
+    }
+
+    void testPendingInboundPeerDisconnectCancelsPrompt()
+    {
+        // 陌生设备发送后挂起等待确认，若发送端中途主动断开，应触发 incomingConfirmationCancelled 并释放槽位
+        LanShareService receiver(nullptr, false);
+        receiver.setIsolatedProfileForTests(
+          QStringLiteral("dev-recv"),
+          QStringLiteral("Recv-PC"),
+          LanShareConfig::ReceivePolicy::ConfirmFirst);
+        QVERIFY(receiver.start());
+
+        QSignalSpy promptSpy(&receiver,
+                             &LanShareService::incomingConfirmationRequired);
+        QSignalSpy cancelSpy(&receiver,
+                             &LanShareService::incomingConfirmationCancelled);
+
+        LanProtocol::Payload payload;
+        payload.type = LanProtocol::PayloadType::Text;
+        payload.senderId = QStringLiteral("dev-drop");
+        payload.senderName = QStringLiteral("Drop-PC");
+        payload.charCount = 5;
+        const QByteArray frame = LanProtocol::buildTransferFrame(
+          payload, QByteArray("hello"), QString(), QByteArray(), QStringLiteral("none"));
+        QVERIFY(!frame.isEmpty());
+
+        QTcpSocket client;
+        client.connectToHost(QHostAddress::LocalHost, receiver.tcpListenPort());
+        QVERIFY(client.waitForConnected(2000));
+        client.write(frame);
+        client.flush();
+
+        QTRY_COMPARE_WITH_TIMEOUT(promptSpy.count(), 1, 3000);
+        const quint64 tid = promptSpy.at(0).at(0).toULongLong();
+
+        client.disconnectFromHost();
+        if (client.state() != QAbstractSocket::UnconnectedState) {
+            client.waitForDisconnected(2000);
+        }
+
+        QTRY_COMPARE_WITH_TIMEOUT(cancelSpy.count(), 1, 3000);
+        QCOMPARE(cancelSpy.at(0).at(0).toULongLong(), tid);
     }
 };
 

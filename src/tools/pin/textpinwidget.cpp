@@ -269,6 +269,7 @@ void TextPinWidget::showContextMenu(const QPoint& pos)
 {
     QMenu menu(this);
     menu.setStyleSheet(LiquidGlass::menuStyleSheet(LiquidGlass::currentPalette()));
+    LiquidGlass::prepareMenuForPopup(&menu);
     QAction* copyAllAct = menu.addAction(QStringLiteral("复制全部文本"));
 #ifndef AURAPIN_PIN_TEST_ONLY
     QAction* lanSendAct = menu.addAction(QStringLiteral("发送到局域网设备..."));

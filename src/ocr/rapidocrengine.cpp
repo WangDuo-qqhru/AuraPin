@@ -33,7 +33,7 @@ RapidOcrEngine::RapidOcrEngine(QObject* parent)
 RapidOcrEngine::~RapidOcrEngine()
 {
     m_queue.clear();
-    stopProcess();
+    stopProcess(true);
 }
 
 QString RapidOcrEngine::engineDirectory() const
@@ -156,7 +156,7 @@ void RapidOcrEngine::scheduleIdleShutdownIfNeeded()
     }
 }
 
-void RapidOcrEngine::stopProcess()
+void RapidOcrEngine::stopProcess(bool synchronous)
 {
     m_timeoutTimer->stop();
     m_idleShutdownTimer->stop();
@@ -164,17 +164,40 @@ void RapidOcrEngine::stopProcess()
     m_stdoutBuffer.clear();
     m_stdoutBuffer.squeeze();
     if (m_proc) {
-        m_proc->disconnect(this);
-        if (m_proc->state() != QProcess::NotRunning) {
-            // 先关闭写入管道给子进程短暂优雅退出窗口，再兜底终止
-            m_proc->closeWriteChannel();
-            if (!m_proc->waitForFinished(400)) {
-                m_proc->kill();
-                m_proc->waitForFinished(1200);
-            }
-        }
-        m_proc->deleteLater();
+        QProcess* oldProc = m_proc;
         m_proc = nullptr;
+        oldProc->disconnect(this);
+
+        if (oldProc->state() == QProcess::NotRunning) {
+            oldProc->deleteLater();
+            return;
+        }
+
+        oldProc->closeWriteChannel();
+        if (synchronous) {
+            if (!oldProc->waitForFinished(250)) {
+                oldProc->kill();
+                oldProc->waitForFinished(300);
+            }
+            oldProc->deleteLater();
+            return;
+        }
+
+        // 异步释放空闲子进程，避免在 UI 主线程阻塞 up to 1.6s
+        QPointer<QProcess> procGuard(oldProc);
+        QObject::connect(oldProc,
+                         qOverload<int, QProcess::ExitStatus>(&QProcess::finished),
+                         oldProc,
+                         &QObject::deleteLater);
+        QTimer::singleShot(500, [procGuard]() {
+            if (!procGuard) {
+                return;
+            }
+            if (procGuard->state() != QProcess::NotRunning) {
+                procGuard->kill();
+            }
+            procGuard->deleteLater();
+        });
     }
 }
 

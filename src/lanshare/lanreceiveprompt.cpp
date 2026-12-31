@@ -3,15 +3,26 @@
 #include "lanreceiveprompt.h"
 #include "utils/liquidglasstheme.h"
 
+#include <QCloseEvent>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QList>
 #include <QPainter>
+#include <QPointer>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScreen>
 #include <QTimer>
 #include <QVBoxLayout>
+
+namespace {
+QList<QPointer<LanReceivePrompt>>& activeLanPrompts()
+{
+    static QList<QPointer<LanReceivePrompt>> s_prompts;
+    return s_prompts;
+}
+} // namespace
 
 LanReceivePrompt::LanReceivePrompt(quint64 transferId,
                                    const LanProtocol::Payload& payload,
@@ -150,6 +161,24 @@ LanReceivePrompt::LanReceivePrompt(quint64 transferId,
         m_countdownBar->setValue(m_remainingMs);
     });
     m_tickTimer->start();
+    activeLanPrompts().append(this);
+}
+
+LanReceivePrompt::~LanReceivePrompt()
+{
+    activeLanPrompts().removeAll(this);
+}
+
+void LanReceivePrompt::cancelExternally()
+{
+    if (m_finished) {
+        return;
+    }
+    m_finished = true;
+    if (m_tickTimer) {
+        m_tickTimer->stop();
+    }
+    close();
 }
 
 void LanReceivePrompt::showEvent(QShowEvent* event)
@@ -159,8 +188,38 @@ void LanReceivePrompt::showEvent(QShowEvent* event)
     QScreen* scr = QGuiApplication::primaryScreen();
     if (scr) {
         const QRect avail = scr->availableGeometry();
-        move(avail.right() - width() - 18, avail.bottom() - height() - 18);
+        int stackOffset = 0;
+        auto& list = activeLanPrompts();
+        list.erase(std::remove_if(list.begin(),
+                                  list.end(),
+                                  [](const QPointer<LanReceivePrompt>& p) {
+                                      return p.isNull();
+                                  }),
+                   list.end());
+        for (const QPointer<LanReceivePrompt>& p : list) {
+            if (p == this) {
+                break;
+            }
+            if (p && p->isVisible()) {
+                stackOffset += p->height() + 10;
+            }
+        }
+        const int y = qMax(avail.top() + 12,
+                           avail.bottom() - height() - 18 - stackOffset);
+        move(avail.right() - width() - 18, y);
     }
+}
+
+void LanReceivePrompt::closeEvent(QCloseEvent* event)
+{
+    if (!m_finished) {
+        m_finished = true;
+        if (m_tickTimer) {
+            m_tickTimer->stop();
+        }
+        emit decided(m_transferId, false, false);
+    }
+    QWidget::closeEvent(event);
 }
 
 void LanReceivePrompt::finish(bool accept, bool trustPeer)

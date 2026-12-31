@@ -21,8 +21,7 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
     if ($Version -notmatch '^\d+\.\d+\.\d+$') {
         throw "Invalid version '$Version'; expected SemVer X.Y.Z"
     }
-    Set-Content -Path $VersionFile -Value $Version -Encoding UTF8 -NoNewline
-    Add-Content -Path $VersionFile -Value "" -Encoding UTF8
+    [System.IO.File]::WriteAllText($VersionFile, "$Version`n", (New-Object System.Text.UTF8Encoding($false)))
     Write-Host "==> Updated VERSION to $Version"
 }
 

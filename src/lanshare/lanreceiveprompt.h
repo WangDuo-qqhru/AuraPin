@@ -16,6 +16,10 @@ public:
     explicit LanReceivePrompt(quint64 transferId,
                               const LanProtocol::Payload& payload,
                               QWidget* parent = nullptr);
+    ~LanReceivePrompt() override;
+
+    quint64 transferId() const { return m_transferId; }
+    void cancelExternally();
 
 signals:
     void decided(quint64 transferId, bool accept, bool trustPeer);
@@ -23,6 +27,7 @@ signals:
 protected:
     void paintEvent(QPaintEvent* event) override;
     void showEvent(QShowEvent* event) override;
+    void closeEvent(QCloseEvent* event) override;
 
 private:
     void finish(bool accept, bool trustPeer);

@@ -109,7 +109,7 @@ $pinArgs = @(
     '/link',
     "/LIBPATH:$QtPrefix\lib",
     'Qt6Core.lib', 'Qt6Gui.lib', 'Qt6Widgets.lib', 'Qt6Test.lib',
-    'user32.lib', 'dwmapi.lib'
+    'user32.lib', 'dwmapi.lib', 'wtsapi32.lib'
 )
 & cl.exe @pinArgs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -165,7 +165,7 @@ $glassArgs = @(
     '/link',
     "/LIBPATH:$QtPrefix\lib",
     'Qt6Core.lib', 'Qt6Gui.lib', 'Qt6Widgets.lib', 'Qt6Test.lib',
-    'user32.lib', 'dwmapi.lib'
+    'user32.lib', 'dwmapi.lib', 'wtsapi32.lib'
 )
 & cl.exe @glassArgs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -256,7 +256,7 @@ $hkArgs = @(
     '/link',
     "/LIBPATH:$QtPrefix\lib",
     'Qt6Core.lib', 'Qt6Gui.lib', 'Qt6Widgets.lib', 'Qt6Test.lib',
-    'user32.lib', 'dwmapi.lib'
+    'user32.lib', 'dwmapi.lib', 'wtsapi32.lib'
 )
 & cl.exe @hkArgs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

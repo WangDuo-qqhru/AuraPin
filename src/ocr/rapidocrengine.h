@@ -54,7 +54,7 @@ private:
     };
 
     void ensureProcessStarted(const QString& profileName);
-    void stopProcess();
+    void stopProcess(bool synchronous = false);
     void startHeadRequest();
     void flushPendingRequest();
     void scheduleIdleShutdownIfNeeded();

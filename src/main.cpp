@@ -17,9 +17,11 @@
 #include "core/flameshotdaemon.h"
 #include "utils/abstractlogger.h"
 #include "utils/confighandler.h"
+#include "utils/crashdiag.h"
 #include "utils/filenamehandler.h"
 #include "utils/memorytrimmer.h"
 #include "utils/pathinfo.h"
+#include "utils/smartregiondetector.h"
 #include "utils/valuehandler.h"
 #include "widgets/welcomeguidedialog.h"
 
@@ -277,6 +279,13 @@ int main(int argc, char* argv[])
 #endif
 
         configureApp(true, translator, qtTranslator);
+        CrashDiag::install();
+        QObject::connect(&app, &QCoreApplication::aboutToQuit, []() {
+            SmartRegionDetector::markApplicationShuttingDown();
+            ConfigHandler::flushToDisk();
+            CrashDiag::logEvent(QStringLiteral("APP"),
+                                QStringLiteral("graceful quit"));
+        });
         auto c = Flameshot::instance();
         FlameshotDaemon::start();
 

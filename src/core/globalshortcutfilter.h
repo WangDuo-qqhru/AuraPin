@@ -43,6 +43,8 @@ public:
 
 signals:
     void taskbarRecreated();
+    void systemResumedOrUnlocked();
+    void systemEndingSession();
 
 public:
     static ParsedHotkey parseKeySequence(const QString& seqText);
@@ -65,6 +67,7 @@ private:
 
     void* m_msgHwnd{ nullptr };
     quint32 m_taskbarCreatedMsg{ 0 };
+    bool m_wtsRegistered{ false };
     bool m_printScreenRegistered{ false };
     bool m_captureRegistered{ false };
     bool m_pinRegistered{ false };

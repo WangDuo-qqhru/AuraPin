@@ -98,6 +98,13 @@ private slots:
         QVERIFY(finishedSpy.wait(15000));
         QVERIFY(idleSpy.wait(3000));
         QVERIFY(!engine.isProcessRunning());
+
+        // 验证主动释放空闲进程在主线程完全非阻塞（< 50ms）
+        QElapsedTimer releaseTimer;
+        releaseTimer.start();
+        engine.releaseIdleProcessNow();
+        QVERIFY(releaseTimer.elapsed() < 50);
+        QVERIFY(!engine.isProcessRunning());
     }
 };
 

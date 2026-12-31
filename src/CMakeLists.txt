@@ -239,6 +239,7 @@ if (WIN32)
             psapi
             user32
             gdi32
+            wtsapi32
             mfplat
             mfreadwrite
             mfuuid

@@ -79,6 +79,8 @@ private slots:
         QVERIFY(filter.hasMessageWindow());
         const auto res = filter.reloadHotkeys();
         Q_UNUSED(res)
+        const auto res2 = filter.reloadHotkeys();
+        Q_UNUSED(res2)
     }
 };
 

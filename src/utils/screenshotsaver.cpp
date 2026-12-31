@@ -33,6 +33,12 @@
 #include <QTimer>
 #include <qimagewriter.h>
 #include <qmimedatabase.h>
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #if defined(Q_OS_MACOS)
 #include "widgets/capture/capturewidget.h"
 #include <QUtiMimeConverter>
@@ -252,6 +258,33 @@ void saveToClipboardMime(const QPixmap& capture, const QString& imageType)
 
 // If data is saved to the clipboard before the notification is sent via
 // dbus, the application freezes.
+#ifdef Q_OS_WIN
+namespace {
+void writeImageToClipboardWithRetry(const QPixmap& capture,
+                                    bool useJpg,
+                                    int attempt = 0)
+{
+    static constexpr int kRetryDelaysMs[] = { 40, 100, 200 };
+    if (attempt < 3) {
+        if (OpenClipboard(nullptr)) {
+            CloseClipboard();
+        } else {
+            const int delay = kRetryDelaysMs[attempt];
+            QTimer::singleShot(delay, [capture, useJpg, attempt]() {
+                writeImageToClipboardWithRetry(capture, useJpg, attempt + 1);
+            });
+            return;
+        }
+    }
+    if (useJpg) {
+        saveToClipboardMime(capture, QStringLiteral("jpeg"));
+    } else if (auto* cb = QApplication::clipboard()) {
+        cb->setPixmap(capture);
+    }
+}
+} // namespace
+#endif
+
 void saveToClipboard(const QPixmap& capture)
 {
     // If we are able to properly save the file, save the file and copy to
@@ -269,19 +302,18 @@ void saveToClipboard(const QPixmap& capture)
     // process exits ("Cannot keep promise"). Always use serialized bytes.
     saveToClipboardMime(capture,
                         ConfigHandler().useJpgForClipboard() ? "jpeg" : "png");
+#elif defined(Q_OS_WIN)
+    writeImageToClipboardWithRetry(capture,
+                                   ConfigHandler().useJpgForClipboard());
 #else
     if (ConfigHandler().useJpgForClipboard()) {
         saveToClipboardMime(capture, "jpeg");
     } else {
-#if defined(Q_OS_UNIX)
         if (DesktopInfo().waylandDetected()) {
             saveToClipboardMime(capture, "png");
         } else {
             QApplication::clipboard()->setPixmap(capture);
         }
-#else
-        QApplication::clipboard()->setPixmap(capture);
-#endif
     }
 #endif
 }

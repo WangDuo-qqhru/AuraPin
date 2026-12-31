@@ -6,6 +6,7 @@
 #include "lanshareconfig.h"
 
 #include <QHash>
+#include <QList>
 #include <QObject>
 #include <QPointer>
 #include <QStringList>
@@ -27,6 +28,7 @@ public:
     bool start();
     void stop();
     void reloadConfig();
+    void ensureHealthy();
 
     bool isRunning() const;
     quint16 tcpListenPort() const;
@@ -55,6 +57,7 @@ signals:
     void payloadReceived(const LanProtocol::Payload& payload);
     void incomingConfirmationRequired(quint64 transferId,
                                       const LanProtocol::Payload& payload);
+    void incomingConfirmationCancelled(quint64 transferId);
     void sendFinished(bool ok,
                       const QString& peerName,
                       const QString& message);
@@ -97,6 +100,7 @@ private:
     QUdpSocket* m_discoverReplySocket{ nullptr };
     QVector<LanProtocol::PeerInfo> m_peers;
     QHash<quint64, PendingTransfer> m_pendingTransfers;
+    QList<QPointer<QTcpSocket>> m_activeOutboundSockets;
     QHash<QString, qint64> m_seenRequestIds;
     int m_activeInboundCount{ 0 };
     quint64 m_nextTransferId{ 1 };

@@ -137,6 +137,16 @@ Flameshot* Flameshot::instance()
 
 CaptureWidget* Flameshot::gui(const CaptureRequest& req)
 {
+    if (m_enteringGui) {
+        return nullptr;
+    }
+    m_enteringGui = true;
+    struct GuiEntryGuard
+    {
+        bool& flag;
+        ~GuiEntryGuard() { flag = false; }
+    } entryGuard{ m_enteringGui };
+
     if (!resolveAnyConfigErrors()) {
         return nullptr;
     }
@@ -159,6 +169,18 @@ CaptureWidget* Flameshot::gui(const CaptureRequest& req)
         m_captureWindow = nullptr;
     }
 #endif
+
+    if (m_captureWindow != nullptr) {
+        if (m_captureWindow->isVisible()) {
+            m_captureWindow->raise();
+            m_captureWindow->activateWindow();
+            return m_captureWindow;
+        }
+        // 清理异常残留的隐藏截图窗，避免后续热键/托盘永久失灵
+        m_captureWindow->close();
+        m_captureWindow->deleteLater();
+        m_captureWindow = nullptr;
+    }
 
     if (nullptr == m_captureWindow) {
         while (QWidget* popup = qApp->activePopupWidget()) {
@@ -305,11 +327,20 @@ void Flameshot::config()
         // for centering the window on the screen
         QRect position = m_configWindow->frameGeometry();
         QScreen* currentScreen = QGuiAppCurrentScreen().currentScreen();
-        position.moveCenter(currentScreen->availableGeometry().center());
-        m_configWindow->move(position.topLeft());
+        if (currentScreen) {
+            position.moveCenter(currentScreen->availableGeometry().center());
+            m_configWindow->move(position.topLeft());
+        }
 #if defined(Q_OS_MACOS)
         showDockIcon(m_configWindow);
 #endif
+    } else {
+        if (m_configWindow->isMinimized()) {
+            m_configWindow->showNormal();
+        }
+        m_configWindow->show();
+        m_configWindow->raise();
+        m_configWindow->activateWindow();
     }
 }
 
@@ -320,6 +351,13 @@ void Flameshot::info()
 #if defined(Q_OS_MACOS)
         showDockIcon(m_infoWindow);
 #endif
+    } else {
+        if (m_infoWindow->isMinimized()) {
+            m_infoWindow->showNormal();
+        }
+        m_infoWindow->show();
+        m_infoWindow->raise();
+        m_infoWindow->activateWindow();
     }
 }
 

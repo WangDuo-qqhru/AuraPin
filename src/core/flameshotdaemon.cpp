@@ -13,6 +13,7 @@
 #include "tools/pin/pinwidget.h"
 #include "utils/abstractlogger.h"
 #include "utils/confighandler.h"
+#include "utils/crashdiag.h"
 #include "utils/globalvalues.h"
 #include "utils/memorytrimmer.h"
 #include "utils/screenshotsaver.h"
@@ -32,6 +33,8 @@
 #include <QSettings>
 #include <QSharedPointer>
 #include <QTimer>
+#include <functional>
+#include <memory>
 
 #if !(defined(Q_OS_MACOS) || defined(Q_OS_WIN))
 #include <QDBusConnection>
@@ -56,6 +59,7 @@
 
 #ifdef Q_OS_WIN
 #include "core/globalshortcutfilter.h"
+#include <qt_windows.h>
 #endif
 
 namespace {
@@ -781,10 +785,21 @@ LanShareService* FlameshotDaemon::ensureLanShareService()
             this,
             [this](quint64 transferId, const LanProtocol::Payload& payload) {
                 auto* prompt = new LanReceivePrompt(transferId, payload);
+                QPointer<LanReceivePrompt> promptPtr(prompt);
                 connect(prompt,
                         &LanReceivePrompt::decided,
                         m_lanShareService,
                         &LanShareService::respondToIncoming);
+                auto cancelConn = connect(
+                  m_lanShareService,
+                  &LanShareService::incomingConfirmationCancelled,
+                  prompt,
+                  [promptPtr, transferId](quint64 cancelledId) {
+                      if (cancelledId == transferId && promptPtr) {
+                          promptPtr->cancelExternally();
+                      }
+                  });
+                Q_UNUSED(cancelConn)
                 prompt->show();
                 prompt->raise();
             });
@@ -934,16 +949,77 @@ void FlameshotDaemon::attachTextToClipboard(const QString& text,
     }
 
     m_hostingClipboard = true;
-    QClipboard* clipboard = QApplication::clipboard();
+    auto commitText = [this, text]() {
+        QClipboard* clipboard = QApplication::clipboard();
+        if (!clipboard) {
+            return;
+        }
+        clipboard->blockSignals(true);
+        // This variable is necessary because the signal doesn't get blocked on
+        // windows for some reason
+        m_clipboardSignalBlocked = true;
+        clipboard->setText(text);
+        clipboard->blockSignals(false);
+        QTimer::singleShot(0, this, [this]() {
+            m_clipboardSignalBlocked = false;
+        });
+    };
 
-    clipboard->blockSignals(true);
-    // This variable is necessary because the signal doesn't get blocked on
-    // windows for some reason
-    m_clipboardSignalBlocked = true;
-    clipboard->setText(text);
-    clipboard->blockSignals(false);
+#ifdef Q_OS_WIN
+    static constexpr int kTextRetryDelaysMs[] = { 40, 100, 200 };
+    if (OpenClipboard(nullptr)) {
+        CloseClipboard();
+        commitText();
+    } else {
+        auto retryFn = std::make_shared<std::function<void(int)>>();
+        *retryFn = [this, commitText, retryFn](int attempt) {
+            if (attempt < 3) {
+                if (OpenClipboard(nullptr)) {
+                    CloseClipboard();
+                } else {
+                    QTimer::singleShot(
+                      kTextRetryDelaysMs[attempt], this, [retryFn, attempt]() {
+                          (*retryFn)(attempt + 1);
+                      });
+                    return;
+                }
+            }
+            commitText();
+        };
+        QTimer::singleShot(kTextRetryDelaysMs[0], this, [retryFn]() {
+            (*retryFn)(1);
+        });
+    }
+#else
+    commitText();
+#endif
+
     if (!notification.isEmpty()) {
         GlassToast::showMessage(notification);
+    }
+}
+
+void FlameshotDaemon::restoreTrayIconWithRetry(int attempt)
+{
+    if (ConfigHandler().disabledTrayIcon() || !m_trayIcon) {
+        return;
+    }
+    if (QSystemTrayIcon::isSystemTrayAvailable()) {
+        m_trayIcon->hide();
+        m_trayIcon->show();
+        CrashDiag::logEvent(
+          QStringLiteral("TRAY"),
+          QStringLiteral("restored after taskbar recreate (attempt=%1)").arg(attempt));
+        return;
+    }
+    static constexpr int kRetryDelaysMs[] = { 800, 2500, 5000 };
+    if (attempt < 3) {
+        QTimer::singleShot(kRetryDelaysMs[attempt], this, [this, attempt]() {
+            restoreTrayIconWithRetry(attempt + 1);
+        });
+    } else {
+        CrashDiag::logEvent(QStringLiteral("TRAY"),
+                            QStringLiteral("restore skipped: system tray unavailable"));
     }
 }
 
@@ -959,11 +1035,24 @@ void FlameshotDaemon::initTrayIcon()
         connect(m_globalShortcutFilter,
                 &GlobalShortcutFilter::taskbarRecreated,
                 this,
+                [this]() { restoreTrayIconWithRetry(0); });
+        connect(m_globalShortcutFilter,
+                &GlobalShortcutFilter::systemResumedOrUnlocked,
+                this,
                 [this]() {
-                    if (!ConfigHandler().disabledTrayIcon() && m_trayIcon) {
-                        m_trayIcon->hide();
-                        m_trayIcon->show();
+                    CrashDiag::logEvent(QStringLiteral("SYS"),
+                                        QStringLiteral("resumed or unlocked; refreshing services"));
+                    if (m_lanShareService) {
+                        m_lanShareService->ensureHealthy();
                     }
+                });
+        connect(m_globalShortcutFilter,
+                &GlobalShortcutFilter::systemEndingSession,
+                this,
+                []() {
+                    ConfigHandler::flushToDisk();
+                    CrashDiag::logEvent(QStringLiteral("SYS"),
+                                        QStringLiteral("ending session; config flushed"));
                 });
     }
 #endif

@@ -15,6 +15,7 @@
 #include <QUdpSocket>
 #include <QUuid>
 #include <algorithm>
+#include <memory>
 
 namespace {
 
@@ -174,18 +175,31 @@ bool LanShareService::start()
 
 void LanShareService::stop()
 {
-    for (auto it = m_pendingTransfers.begin(); it != m_pendingTransfers.end();
-         ++it) {
-        if (it->decisionTimer) {
-            it->decisionTimer->stop();
-            it->decisionTimer->deleteLater();
+    const QList<quint64> pendingIds = m_pendingTransfers.keys();
+    for (quint64 id : pendingIds) {
+        PendingTransfer pt = m_pendingTransfers.take(id);
+        if (pt.decisionTimer) {
+            pt.decisionTimer->stop();
+            pt.decisionTimer->deleteLater();
         }
-        if (it->socket) {
-            it->socket->abort();
+        if (pt.socket) {
+            pt.socket->disconnect();
+            pt.socket->abort();
+            pt.socket->deleteLater();
         }
+        emit incomingConfirmationCancelled(id);
     }
     m_pendingTransfers.clear();
     m_activeInboundCount = 0;
+
+    for (const QPointer<QTcpSocket>& outSock : m_activeOutboundSockets) {
+        if (outSock) {
+            outSock->disconnect();
+            outSock->abort();
+            outSock->deleteLater();
+        }
+    }
+    m_activeOutboundSockets.clear();
 
     if (m_udpListenSocket) {
         m_udpListenSocket->close();
@@ -207,6 +221,32 @@ void LanShareService::reloadConfig()
     }
     if (!isRunning()) {
         start();
+    }
+}
+
+void LanShareService::ensureHealthy()
+{
+    if (!m_useIsolatedProfile && !LanShareConfig::isEnabled()) {
+        return;
+    }
+    if (!isRunning()) {
+        start();
+        return;
+    }
+    if (m_bindDiscoveryUdp) {
+        if (m_udpListenSocket &&
+            m_udpListenSocket->state() != QAbstractSocket::BoundState) {
+            m_udpListenSocket->close();
+            m_udpListenSocket->bind(
+              QHostAddress::AnyIPv4,
+              LanProtocol::kDiscoveryPort,
+              QUdpSocket::ShareAddress | QUdpSocket::ReuseAddressHint);
+        }
+        if (m_discoverReplySocket &&
+            m_discoverReplySocket->state() != QAbstractSocket::BoundState) {
+            m_discoverReplySocket->close();
+            m_discoverReplySocket->bind(QHostAddress::AnyIPv4, 0);
+        }
     }
 }
 
@@ -419,7 +459,9 @@ void LanShareService::onNewTcpConnection()
 
         ++m_activeInboundCount;
         const QString peerIp = LanProtocol::normalizeIpv4String(peerAddr);
-        auto* parser = new LanProtocol::FrameParser();
+        auto parser = std::make_shared<LanProtocol::FrameParser>();
+        auto frameHandled = std::make_shared<bool>(false);
+        auto readyReadConn = std::make_shared<QMetaObject::Connection>();
         auto* readTimer = new QTimer(sock);
         readTimer->setSingleShot(true);
         readTimer->setInterval(kReadTimeoutMs);
@@ -436,33 +478,55 @@ void LanShareService::onNewTcpConnection()
         connect(sock,
                 &QTcpSocket::disconnected,
                 this,
-                [this, sock, parser]() {
-                    delete parser;
+                [this, sock]() {
                     m_activeInboundCount = qMax(0, m_activeInboundCount - 1);
+                    QList<quint64> orphanedIds;
+                    for (auto it = m_pendingTransfers.cbegin();
+                         it != m_pendingTransfers.cend();
+                         ++it) {
+                        if (it->socket == sock) {
+                            orphanedIds.append(it.key());
+                        }
+                    }
+                    for (quint64 id : orphanedIds) {
+                        PendingTransfer pt = m_pendingTransfers.take(id);
+                        if (pt.decisionTimer) {
+                            pt.decisionTimer->stop();
+                            pt.decisionTimer->deleteLater();
+                        }
+                        emit incomingConfirmationCancelled(id);
+                    }
                     sock->deleteLater();
                 });
 
-        connect(sock,
-                &QTcpSocket::readyRead,
-                this,
-                [this, sock, parser, readTimer, peerIp]() {
-                    readTimer->start();
-                    parser->append(sock->readAll());
-                    if (parser->state() ==
-                        LanProtocol::FrameParser::State::Error) {
-                        readTimer->stop();
-                        sock->write(LanProtocol::buildAckFrame(
-                          QStringLiteral("error"), parser->errorMessage()));
-                        sock->flush();
-                        sock->disconnectFromHost();
-                        return;
-                    }
-                    if (parser->state() ==
-                        LanProtocol::FrameParser::State::Complete) {
-                        readTimer->stop();
-                        handleInboundFrame(sock, parser->frame(), peerIp);
-                    }
-                });
+        *readyReadConn = connect(
+          sock,
+          &QTcpSocket::readyRead,
+          this,
+          [this, sock, parser, frameHandled, readyReadConn, readTimer, peerIp]() {
+              if (*frameHandled) {
+                  return;
+              }
+              readTimer->start();
+              parser->append(sock->readAll());
+              if (parser->state() == LanProtocol::FrameParser::State::Error) {
+                  *frameHandled = true;
+                  QObject::disconnect(*readyReadConn);
+                  readTimer->stop();
+                  sock->write(LanProtocol::buildAckFrame(
+                    QStringLiteral("error"), parser->errorMessage()));
+                  sock->flush();
+                  sock->disconnectFromHost();
+                  return;
+              }
+              if (parser->state() ==
+                  LanProtocol::FrameParser::State::Complete) {
+                  *frameHandled = true;
+                  QObject::disconnect(*readyReadConn);
+                  readTimer->stop();
+                  handleInboundFrame(sock, parser->frame(), peerIp);
+              }
+          });
 
         readTimer->start();
     }
@@ -813,64 +877,88 @@ void LanShareService::sendFrameToPeer(const LanProtocol::PeerInfo& peer,
         return;
     }
 
+    struct OutboundState
+    {
+        bool done{ false };
+        QByteArray rxBuf;
+    };
+
     auto* sock = new QTcpSocket(this);
+    m_activeOutboundSockets.append(sock);
     auto* ackTimer = new QTimer(sock);
     ackTimer->setSingleShot(true);
-    auto* doneFlag = new bool(false);
-    auto* rxBuf = new QByteArray();
+    auto state = std::make_shared<OutboundState>();
+    QPointer<LanShareService> self(this);
+    QPointer<QTcpSocket> sockPtr(sock);
 
-    auto finish = [this, sock, ackTimer, doneFlag, rxBuf, peerName = peer.deviceName](
+    auto finish = [self, sockPtr, ackTimer, state, peerName = peer.deviceName](
                     bool ok, const QString& msg) {
-        if (*doneFlag) {
+        if (state->done) {
             return;
         }
-        *doneFlag = true;
-        ackTimer->stop();
-        delete doneFlag;
-        delete rxBuf;
-        sock->abort();
-        sock->deleteLater();
-        emit sendFinished(ok, peerName, msg);
+        state->done = true;
+        if (ackTimer) {
+            ackTimer->stop();
+        }
+        if (self && sockPtr) {
+            self->m_activeOutboundSockets.removeAll(sockPtr);
+        }
+        if (sockPtr) {
+            sockPtr->disconnect();
+            sockPtr->abort();
+            sockPtr->deleteLater();
+        }
+        if (self) {
+            emit self->sendFinished(ok, peerName, msg);
+        }
     };
 
     connect(ackTimer, &QTimer::timeout, sock, [finish]() {
         finish(false, QStringLiteral("连接或等待对方确认超时"));
     });
 
-    connect(sock, &QTcpSocket::connected, sock, [sock, frameBytes, ackTimer]() {
-        ackTimer->start(kAckTimeoutMs);
-        sock->write(frameBytes);
-        sock->flush();
+    connect(sock, &QTcpSocket::connected, sock, [sockPtr, frameBytes, ackTimer]() {
+        if (!sockPtr) {
+            return;
+        }
+        if (ackTimer) {
+            ackTimer->start(kAckTimeoutMs);
+        }
+        sockPtr->write(frameBytes);
+        sockPtr->flush();
     });
 
-    connect(sock, &QTcpSocket::readyRead, this, [this, sock, rxBuf, peer, finish]() {
-        rxBuf->append(sock->readAll());
-        if (!rxBuf->contains('\n')) {
+    connect(sock, &QTcpSocket::readyRead, this, [self, sockPtr, state, peer, finish]() {
+        if (!sockPtr || state->done) {
+            return;
+        }
+        state->rxBuf.append(sockPtr->readAll());
+        if (!state->rxBuf.contains('\n')) {
             return;
         }
         QString status;
         QString msg;
         QByteArray pairedKey;
-        if (!LanProtocol::parseAckFrame(*rxBuf, status, msg, pairedKey)) {
+        if (!LanProtocol::parseAckFrame(state->rxBuf, status, msg, pairedKey)) {
             finish(false, QStringLiteral("对方返回了无效响应"));
             return;
         }
         if (status == QLatin1String("paired_ok")) {
-            if (pairedKey.size() == 32 && !peer.deviceId.isEmpty()) {
+            if (self && pairedKey.size() == 32 && !peer.deviceId.isEmpty()) {
                 LanShareConfig::TrustedPeer newTp;
                 newTp.deviceId = peer.deviceId;
                 newTp.deviceName = peer.deviceName;
                 newTp.lastIp = peer.address;
                 newTp.sharedKey32 = pairedKey;
                 newTp.trustedAtSec = QDateTime::currentSecsSinceEpoch();
-                saveTrustedPeer(newTp);
+                self->saveTrustedPeer(newTp);
             }
-            if (!m_useIsolatedProfile && !peer.deviceId.isEmpty()) {
+            if (self && !self->m_useIsolatedProfile && !peer.deviceId.isEmpty()) {
                 LanShareConfig::setRecentPeerId(peer.deviceId);
             }
             finish(true, QStringLiteral("已加密送达并建立设备信任"));
         } else if (status == QLatin1String("ok")) {
-            if (!m_useIsolatedProfile && !peer.deviceId.isEmpty()) {
+            if (self && !self->m_useIsolatedProfile && !peer.deviceId.isEmpty()) {
                 LanShareConfig::setRecentPeerId(peer.deviceId);
             }
             finish(true, QStringLiteral("已送达对方剪贴板"));
@@ -883,9 +971,11 @@ void LanShareService::sendFrameToPeer(const LanProtocol::PeerInfo& peer,
     connect(sock,
             &QTcpSocket::errorOccurred,
             sock,
-            [finish, sock](QAbstractSocket::SocketError) {
+            [finish, sockPtr](QAbstractSocket::SocketError) {
+                const QString errStr = sockPtr ? sockPtr->errorString()
+                                               : QStringLiteral("连接已中断");
                 finish(false,
-                       QStringLiteral("网络传输失败：%1").arg(sock->errorString()));
+                       QStringLiteral("网络传输失败：%1").arg(errStr));
             });
 
     ackTimer->start(kConnectTimeoutMs);

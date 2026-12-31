@@ -454,6 +454,7 @@ void PinWidget::showContextMenu(const QPoint& pos)
     QMenu contextMenu(tr("Context menu"), this);
     contextMenu.setStyleSheet(
       LiquidGlass::menuStyleSheet(LiquidGlass::currentPalette()));
+    LiquidGlass::prepareMenuForPopup(&contextMenu);
 
     QAction copyToClipboardAction(QStringLiteral("复制到剪贴板"), this);
     connect(&copyToClipboardAction,

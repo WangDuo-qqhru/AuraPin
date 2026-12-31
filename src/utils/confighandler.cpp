@@ -229,6 +229,14 @@ struct SharedConfigStore
         allKeysCached = false;
         cachedAllKeys.clear();
     }
+
+    void syncOnly()
+    {
+        QMutexLocker locker(&mutex);
+        if (settings) {
+            settings->sync();
+        }
+    }
 };
 
 SharedConfigStore& configStore()
@@ -460,6 +468,11 @@ ConfigHandler::ConfigHandler()
 void ConfigHandler::invalidateCache()
 {
     configStore().syncAndInvalidate();
+}
+
+void ConfigHandler::flushToDisk()
+{
+    configStore().syncOnly();
 }
 
 /// Serves as an object to which slots can be connected.

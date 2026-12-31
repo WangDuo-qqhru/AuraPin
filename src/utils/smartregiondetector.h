@@ -44,6 +44,8 @@ public:
     void setTestWindowRegions(const QRect& winLogicalRect,
                               const QVector<QRect>& controlLogicalRects);
 
+    static void markApplicationShuttingDown();
+
     qreal devicePixelRatio() const { return m_dpr; }
 
 private:

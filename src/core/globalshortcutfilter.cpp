@@ -16,6 +16,7 @@
 #include <QStringList>
 #include <QTimer>
 #include <qt_windows.h>
+#include <wtsapi32.h>
 
 namespace {
 
@@ -37,6 +38,18 @@ constexpr wchar_t kHotkeyWindowClass[] = L"AuraPinHotkeyMsgWin";
 
 #ifndef MOD_NOREPEAT
 #define MOD_NOREPEAT 0x4000
+#endif
+#ifndef WM_WTSSESSION_CHANGE
+#define WM_WTSSESSION_CHANGE 0x02B1
+#endif
+#ifndef WTS_CONSOLE_CONNECT
+#define WTS_CONSOLE_CONNECT 0x1
+#endif
+#ifndef WTS_REMOTE_CONNECT
+#define WTS_REMOTE_CONNECT 0x3
+#endif
+#ifndef WTS_SESSION_UNLOCK
+#define WTS_SESSION_UNLOCK 0x8
 #endif
 
 quint32 qtKeyToWinVk(int key)
@@ -234,8 +247,26 @@ LRESULT CALLBACK hotkeyWndProc(HWND hwnd,
     if (msg == WM_POWERBROADCAST &&
         (wParam == PBT_APMRESUMEAUTOMATIC || wParam == PBT_APMRESUMESUSPEND ||
          wParam == PBT_APMRESUMECRITICAL)) {
-        QTimer::singleShot(800, self, [self]() { self->reloadHotkeys(); });
+        QTimer::singleShot(800, self, [self]() {
+            self->reloadHotkeys();
+            emit self->systemResumedOrUnlocked();
+        });
         return TRUE;
+    }
+
+    if (msg == WM_WTSSESSION_CHANGE &&
+        (wParam == WTS_SESSION_UNLOCK || wParam == WTS_CONSOLE_CONNECT ||
+         wParam == WTS_REMOTE_CONNECT)) {
+        QTimer::singleShot(800, self, [self]() {
+            self->reloadHotkeys();
+            emit self->systemResumedOrUnlocked();
+        });
+        return 0;
+    }
+
+    if (msg == WM_ENDSESSION && wParam != 0) {
+        emit self->systemEndingSession();
+        return 0;
     }
 
     if (self->taskbarCreatedMsg() != 0 && msg == self->taskbarCreatedMsg()) {
@@ -284,8 +315,8 @@ void GlobalShortcutFilter::createMessageWindow()
 
     m_taskbarCreatedMsg = RegisterWindowMessageW(L"TaskbarCreated");
 
-    // 使用 0x0 WS_POPUP 隐藏顶级窗口（不用 HWND_MESSAGE，以便接收电源唤醒与 TaskbarCreated 广播）
-    HWND hwnd = CreateWindowExW(0,
+    // 使用 0x0 WS_POPUP 隐藏顶级窗口（不用 HWND_MESSAGE，以便接收电源唤醒、会话解锁与 TaskbarCreated 广播）
+    HWND hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                                 kHotkeyWindowClass,
                                 L"AuraPinHotkeyBridge",
                                 WS_POPUP,
@@ -298,6 +329,10 @@ void GlobalShortcutFilter::createMessageWindow()
                                 hInst,
                                 this);
     m_msgHwnd = hwnd;
+    if (hwnd) {
+        m_wtsRegistered =
+          WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION) != FALSE;
+    }
 }
 
 void GlobalShortcutFilter::destroyMessageWindow()
@@ -306,6 +341,10 @@ void GlobalShortcutFilter::destroyMessageWindow()
         return;
     }
     HWND hwnd = static_cast<HWND>(m_msgHwnd);
+    if (m_wtsRegistered) {
+        WTSUnRegisterSessionNotification(hwnd);
+        m_wtsRegistered = false;
+    }
     m_msgHwnd = nullptr;
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
     DestroyWindow(hwnd);

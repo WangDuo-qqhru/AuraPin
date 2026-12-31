@@ -33,6 +33,8 @@ target_sources(
           liquidglasstheme.cpp
           memorytrimmer.h
           memorytrimmer.cpp
+          crashdiag.h
+          crashdiag.cpp
           strfparse.cpp
 )
 

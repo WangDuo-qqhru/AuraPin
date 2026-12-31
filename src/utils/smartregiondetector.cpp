@@ -24,6 +24,10 @@
 
 namespace {
 
+std::atomic<bool> s_appShuttingDown{ false };
+std::atomic<int> s_activeUiaWorkers{ 0 };
+constexpr int kMaxConcurrentUiaWorkers = 2;
+
 inline int maxRgbDiff(QRgb a, QRgb b)
 {
     int dr = std::abs(qRed(a) - qRed(b));
@@ -398,6 +402,11 @@ SmartRegionDetector::~SmartRegionDetector()
     }
 }
 
+void SmartRegionDetector::markApplicationShuttingDown()
+{
+    s_appShuttingDown.store(true);
+}
+
 void SmartRegionDetector::setAsyncUpdateCallback(std::function<void()> cb)
 {
     m_asyncUpdateCallback = std::move(cb);
@@ -560,19 +569,29 @@ void SmartRegionDetector::captureDesktopWindows()
         m_windows.append(std::move(info));
     }
 
-    if (!uiaTargets.isEmpty()) {
+    if (!uiaTargets.isEmpty() && !s_appShuttingDown.load() &&
+        s_activeUiaWorkers.load() < kMaxConcurrentUiaWorkers) {
         POINT cursorPt{};
         const bool hasCursor = GetCursorPos(&cursorPt) != FALSE;
         auto state = m_asyncState;
         auto cb = m_asyncUpdateCallback;
+        s_activeUiaWorkers.fetch_add(1);
 
         std::thread([state, uiaTargets, cursorPt, hasCursor, cb]() {
+            struct WorkerGuard
+            {
+                ~WorkerGuard() { s_activeUiaWorkers.fetch_sub(1); }
+            } workerGuard;
+
+            if (s_appShuttingDown.load() || state->cancelled.load()) {
+                return;
+            }
             const HRESULT hrCom =
               CoInitializeEx(nullptr, COINIT_MULTITHREADED);
             const bool comOwned = (hrCom == S_OK || hrCom == S_FALSE);
 
             IUIAutomation* uia = nullptr;
-            if (!state->cancelled.load() &&
+            if (!s_appShuttingDown.load() && !state->cancelled.load() &&
                 SUCCEEDED(CoCreateInstance(CLSID_CUIAutomation,
                                            nullptr,
                                            CLSCTX_INPROC_SERVER,
@@ -676,10 +695,15 @@ void SmartRegionDetector::captureDesktopWindows()
                                       cur, cacheReq, &parent)) ||
                                     !parent) {
                                     cur->Release();
+                                    cur = nullptr;
                                     break;
                                 }
                                 cur->Release();
                                 cur = parent;
+                            }
+                            if (cur) {
+                                cur->Release();
+                                cur = nullptr;
                             }
                             walker->Release();
                             if (!hitRects.isEmpty()) {
@@ -706,13 +730,15 @@ void SmartRegionDetector::captureDesktopWindows()
                 }
                 uia->Release();
 
-                if (!state->cancelled.load() && !collected.isEmpty()) {
+                if (!s_appShuttingDown.load() && !state->cancelled.load() &&
+                    !collected.isEmpty()) {
                     {
                         QMutexLocker lock(&state->mutex);
                         state->controlsByHwnd = std::move(collected);
                     }
                     state->ready.store(true);
-                    if (cb) {
+                    if (cb && !s_appShuttingDown.load() &&
+                        !state->cancelled.load()) {
                         cb();
                     }
                 }
@@ -728,7 +754,7 @@ void SmartRegionDetector::captureDesktopWindows()
 
 void SmartRegionDetector::mergeAsyncControlsIfReady()
 {
-    if (!m_asyncState || !m_asyncState->ready.load()) {
+    if (!m_asyncState || !m_asyncState->ready.load() || m_image.isNull()) {
         return;
     }
     QVector<QPair<quintptr, QVector<QRect>>> incoming;
@@ -798,6 +824,7 @@ void SmartRegionDetector::setScreenshotImage(const QImage& rgb32Image,
             w.cachedLogicalControls.clear();
         } else {
             w.logicalRect = w.logicalRect.intersected(boundsLogical);
+            w.cachedLogicalControls.clear();
         }
         if (w.logicalRect.width() < 12 || w.logicalRect.height() < 12) {
             continue;
@@ -902,6 +929,7 @@ void SmartRegionDetector::setScreenshotImage(const QImage& rgb32Image,
             }
         }
     }
+    mergeAsyncControlsIfReady();
 }
 
 void SmartRegionDetector::setTestWindowRegions(

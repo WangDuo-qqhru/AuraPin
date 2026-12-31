@@ -112,6 +112,7 @@ private:
                                const QString& notification);
 
     void initTrayIcon();
+    void restoreTrayIconWithRetry(int attempt = 0);
     void enableTrayIcon(bool enable);
     RapidOcrEngine* ensureOcrEngine();
     void performIdleTrim();

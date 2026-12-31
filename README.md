@@ -154,7 +154,7 @@ AuraPin/
 │   ├── tools/pin/              # 图像、颜色、文件、文本贴图浮窗管理
 │   ├── utils/                  # SmartRegionDetector、LiquidGlassTheme、MemoryTrimmer、ShortcutMatcher、WinIntegration
 │   └── widgets/                # CaptureWidget、WelcomeGuideDialog、GlassToast、DelayCountdownWidget 等
-└── tests/                      # 覆盖核心引擎与内存治理的 10 组 Qt Test 单元测试套件
+└── tests/                      # 覆盖核心引擎、热键、局域网互传与内存治理的 11 组 Qt Test 单元测试套件
 ```
 
 ---
@@ -168,6 +168,7 @@ AuraPin/
 
 | 版本 | 发布日期 | 核心变更摘要 | 安装包产物 |
 | --- | --- | --- | --- |
+| **v3.1.0** | 2026-12-31 | **长挂稳定性专项加固**：修复局域网发送 UAF 崩溃与入站断线清理，新增多确认卡错位与 `closeEvent` 兜底；`Flameshot::gui()` 增设重入锁、隐藏残留自愈及设置窗置顶唤醒；修复后台 UIA `cur` COM 泄漏、退出保护与早到竞态；新增 Windows 锁屏解锁/RDP 热键自愈、Explorer 重启托盘重试与显示器热插拔菜单同步；`RapidOCR` 空闲休眠彻底异步化消除 1.6s 阻塞；加固 Windows 剪贴板占用重试与 `CrashDiag` 纯离线诊断日志 | `release/AuraPin-Setup-3.1.0.exe` |
 | **v3.0.2** | 2026-12-31 | **彻底根治主线程 UIA 死锁与唤醒卡顿**：将 `IUIAutomation` 跨进程 COM 采集彻底剥离至独立 MTA 后台线程（`150ms` 超时熔断），截图秒开永不假死；`MemoryTrimmer` 自动整理不再踢出工作集代码页；加固 Win11 托盘溢出框右键弹出稳定性 | `release/AuraPin-Setup-3.0.2.exe` |
 | **v3.0.1** | 2026-12-31 | **托盘菜单黑块僵死根治与热键自愈**：重构 `TrayIcon` 右键弹出与不透明圆角样式彻底消除 Win11 纯黑方块僵死；`GlobalShortcutFilter` 改用专属 Win32 隐藏消息窗口并支持休眠唤醒/`explorer` 重启自动恢复热键；`Flameshot::gui` 改用非阻塞弹窗清理 | `release/AuraPin-Setup-3.0.1.exe` |
 | **v3.0.0** | 2026-12-31 | **局域网跨电脑加密传图与传字**：新增零配置局域网发现与 TCP 直连（`Ctrl+3` / `Shift+S` / 贴图右键 / OCR 弹窗 / 托盘全入口），支持陌生设备首次确认与信任绑定、Win32 CNG AES-256-GCM 认证加密、接收直接写入剪贴板、设置页独立「06 跨电脑互传」栏与第 11 组单测 | `release/AuraPin-Setup-3.0.0.exe` |
@@ -204,14 +205,14 @@ AuraPin/
 ### 常用命令（仓库根目录 PowerShell）
 
 ```powershell
-# 1. 运行全部 10 组单元测试
+# 1. 运行全部 11 组单元测试
 powershell -ExecutionPolicy Bypass -File .\scripts\run-tests.ps1
 
 # 2. 编译 Release 并打包绿色目录 dist/ 与单文件安装程序 release/AuraPin-Setup-<ver>.exe
 powershell -ExecutionPolicy Bypass -File .\scripts\build-installer.ps1 -Reconfigure
 
 # 3. 升级版本号并发版（自动更新 VERSION、跑单测、重打包、汇总 SHA256SUMS.txt，可选提交与打 Tag）
-powershell -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Version 3.0.2 -Commit -Tag
+powershell -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Version 3.1.0 -Commit -Tag
 
 # 4. 调试或重看首次启动引导向导
 .\dist\AuraPin.exe --welcome
