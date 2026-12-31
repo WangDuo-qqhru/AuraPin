@@ -18,6 +18,7 @@ namespace {
 constexpr int kHotkeyIdPrintScreen = 1;
 constexpr int kHotkeyIdCapture = 3;
 constexpr int kHotkeyIdPin = 4;
+constexpr int kHotkeyIdLanSend = 5;
 
 #ifndef MOD_NOREPEAT
 #define MOD_NOREPEAT 0x4000
@@ -211,6 +212,10 @@ void GlobalShortcutFilter::unregisterAll()
         UnregisterHotKey(NULL, kHotkeyIdPin);
         m_pinRegistered = false;
     }
+    if (m_lanSendRegistered) {
+        UnregisterHotKey(NULL, kHotkeyIdLanSend);
+        m_lanSendRegistered = false;
+    }
 }
 
 GlobalShortcutFilter::ParsedHotkey GlobalShortcutFilter::parseKeySequence(
@@ -286,6 +291,7 @@ struct HotkeyIniCache
     bool loaded{ false };
     QString capture{ QStringLiteral("Ctrl+1") };
     QString pin{ QStringLiteral("Ctrl+2") };
+    QString lanSend{ QStringLiteral("Ctrl+3") };
     bool printScreen{ true };
 
     void ensureLoaded()
@@ -299,6 +305,8 @@ struct HotkeyIniCache
           s.value(QStringLiteral("capture"), QStringLiteral("Ctrl+1")).toString().trimmed();
         pin =
           s.value(QStringLiteral("pin"), QStringLiteral("Ctrl+2")).toString().trimmed();
+        lanSend =
+          s.value(QStringLiteral("lanSend"), QStringLiteral("Ctrl+3")).toString().trimmed();
         printScreen = s.value(QStringLiteral("enablePrintScreen"), true).toBool();
         s.endGroup();
         loaded = true;
@@ -326,6 +334,13 @@ QString GlobalShortcutFilter::loadPinHotkey()
     return c.pin;
 }
 
+QString GlobalShortcutFilter::loadLanSendHotkey()
+{
+    auto& c = hotkeyIniCache();
+    c.ensureLoaded();
+    return c.lanSend;
+}
+
 bool GlobalShortcutFilter::loadPrintScreenEnabled()
 {
     auto& c = hotkeyIniCache();
@@ -337,11 +352,21 @@ void GlobalShortcutFilter::saveHotkeys(const QString& captureSeq,
                                        const QString& pinSeq,
                                        bool printScreenEnabled)
 {
+    saveHotkeys(captureSeq, pinSeq, printScreenEnabled, loadLanSendHotkey());
+}
+
+void GlobalShortcutFilter::saveHotkeys(const QString& captureSeq,
+                                       const QString& pinSeq,
+                                       bool printScreenEnabled,
+                                       const QString& lanSendSeq)
+{
     const QString capTrimmed = captureSeq.trimmed();
     const QString pinTrimmed = pinSeq.trimmed();
+    const QString lanTrimmed = lanSendSeq.trimmed();
     auto& c = hotkeyIniCache();
     c.capture = capTrimmed;
     c.pin = pinTrimmed;
+    c.lanSend = lanTrimmed;
     c.printScreen = printScreenEnabled;
     c.loaded = true;
 
@@ -349,6 +374,7 @@ void GlobalShortcutFilter::saveHotkeys(const QString& captureSeq,
     s.beginGroup(QStringLiteral("GlobalHotkeys"));
     s.setValue(QStringLiteral("capture"), capTrimmed);
     s.setValue(QStringLiteral("pin"), pinTrimmed);
+    s.setValue(QStringLiteral("lanSend"), lanTrimmed);
     s.setValue(QStringLiteral("enablePrintScreen"), printScreenEnabled);
     s.endGroup();
 }
@@ -362,6 +388,7 @@ GlobalShortcutFilter::HotkeyRegisterResult GlobalShortcutFilter::reloadHotkeys()
 
     const QString capSeq = loadCaptureHotkey();
     const QString pinSeq = loadPinHotkey();
+    const QString lanSeq = loadLanSendHotkey();
     const bool enablePrtScr = loadPrintScreenEnabled();
 
     if (enablePrtScr) {
@@ -413,6 +440,23 @@ GlobalShortcutFilter::HotkeyRegisterResult GlobalShortcutFilter::reloadHotkeys()
         }
     }
 
+    if (lanSeq.isEmpty()) {
+        out.lanSendOk = true;
+    } else {
+        const ParsedHotkey lan = parseKeySequence(lanSeq);
+        if (!lan.valid) {
+            out.lanSendOk = false;
+            errs.append(QStringLiteral("快传快捷键格式无效：%1").arg(lanSeq));
+        } else if (RegisterHotKey(
+                     NULL, kHotkeyIdLanSend, lan.mods | MOD_NOREPEAT, lan.vk)) {
+            m_lanSendRegistered = true;
+            out.lanSendOk = true;
+        } else {
+            out.lanSendOk = false;
+            errs.append(QStringLiteral("快传快捷键 %1 注册失败（可能已被其他程序占用）").arg(lanSeq));
+        }
+    }
+
     out.errorMessage = errs.join(QStringLiteral("\n"));
     return out;
 }
@@ -435,6 +479,10 @@ bool GlobalShortcutFilter::nativeEventFilter(const QByteArray& eventType,
         }
         if (id == kHotkeyIdPin) {
             FlameshotDaemon::pinFromClipboard();
+            return true;
+        }
+        if (id == kHotkeyIdLanSend) {
+            FlameshotDaemon::sendClipboardToLan();
             return true;
         }
 #endif

@@ -24,6 +24,7 @@ public:
     {
         bool captureOk{ false };
         bool pinOk{ false };
+        bool lanSendOk{ true };
         bool printScreenOk{ true };
         QString errorMessage;
     };
@@ -40,10 +41,15 @@ public:
     static ParsedHotkey parseKeySequence(const QString& seqText);
     static QString loadCaptureHotkey();
     static QString loadPinHotkey();
+    static QString loadLanSendHotkey();
     static bool loadPrintScreenEnabled();
     static void saveHotkeys(const QString& captureSeq,
                             const QString& pinSeq,
                             bool printScreenEnabled);
+    static void saveHotkeys(const QString& captureSeq,
+                            const QString& pinSeq,
+                            bool printScreenEnabled,
+                            const QString& lanSendSeq);
 
 private:
     void unregisterAll();
@@ -51,4 +57,5 @@ private:
     bool m_printScreenRegistered{ false };
     bool m_captureRegistered{ false };
     bool m_pinRegistered{ false };
+    bool m_lanSendRegistered{ false };
 };

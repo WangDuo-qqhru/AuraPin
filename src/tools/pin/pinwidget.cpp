@@ -477,6 +477,12 @@ void PinWidget::showContextMenu(const QPoint& pos)
             &PinWidget::openBeautify);
     contextMenu.addAction(&beautifyAction);
 
+    QAction lanSendAction(QStringLiteral("发送到局域网设备..."), this);
+    connect(&lanSendAction, &QAction::triggered, this, [this]() {
+        FlameshotDaemon::sendImageToLan(m_pixmap);
+    });
+    contextMenu.addAction(&lanSendAction);
+
     QAction saveToFileAction(QStringLiteral("保存为文件..."), this);
     connect(
       &saveToFileAction, &QAction::triggered, this, &PinWidget::saveToFile);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "ocrresultdialog.h"
+#include "core/flameshotdaemon.h"
 #include "ocrformatter.h"
 #include "rapidocrengine.h"
 #include "utils/confighandler.h"
@@ -650,9 +651,18 @@ void OcrResultDialog::setupUi()
             this,
             &OcrResultDialog::onCopyTextClicked);
 
+    auto* lanSendTextBtn =
+      new QPushButton(QStringLiteral("发送到局域网"), rightHeader);
+    connect(lanSendTextBtn, &QPushButton::clicked, this, [this]() {
+        if (m_textEdit) {
+            FlameshotDaemon::sendTextToLan(m_textEdit->toPlainText());
+        }
+    });
+
     rhLayout->addWidget(resTitle);
     rhLayout->addWidget(editableTag);
     rhLayout->addStretch();
+    rhLayout->addWidget(lanSendTextBtn);
     rhLayout->addWidget(m_copyTextBtn);
     rightLayout->addWidget(rightHeader);
 

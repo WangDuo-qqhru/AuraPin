@@ -269,6 +269,10 @@ CaptureWidget::CaptureWidget(const CaptureRequest& req,
             &ButtonHandler::beautifyButtonClicked,
             this,
             &CaptureWidget::triggerBeautifyAction);
+    connect(m_buttonHandler,
+            &ButtonHandler::lanSendButtonClicked,
+            this,
+            &CaptureWidget::triggerLanSendAction);
     if (m_buttonHandler->toolbarWidget()) {
         makeChild(m_buttonHandler->toolbarWidget());
     }
@@ -717,31 +721,20 @@ bool CaptureWidget::promptQuit()
 
 void CaptureWidget::deleteToolWidgetOrClose()
 {
-    if (m_activeButton != nullptr) {
-        uncheckActiveTool();
-    } else if (m_panel->activeLayerIndex() >= 0) {
-        // remove active tool selection
-        m_panel->setActiveLayer(-1);
-    } else if (m_panel->isVisible()) {
-        // hide panel if visible
-        m_panel->hide();
-    } else if (m_toolWidget) {
-        // delete toolWidget if exists
+    if (m_toolWidget) {
+        // 文字输入中按 Esc 先退出编辑框，避免误丢整张截图
         m_toolWidget->hide();
         delete m_toolWidget;
         m_toolWidget = nullptr;
-    } else if (m_colorPicker && m_colorPicker->isVisible()) {
-        m_colorPicker->hide();
-    } else {
-        // close CaptureWidget
-        if (m_config.showQuitPrompt()) {
-            // need to show prompt
-            if (m_quitPrompt->isHidden() && promptQuit()) {
-                close();
-            }
-        } else {
+        return;
+    }
+
+    if (m_config.showQuitPrompt()) {
+        if (m_quitPrompt->isHidden() && promptQuit()) {
             close();
         }
+    } else {
+        close();
     }
 }
 
@@ -1369,6 +1362,12 @@ void CaptureWidget::keyPressEvent(QKeyEvent* e)
         m_shiftPressedAlone = false;
     }
 
+    if (e->key() == Qt::Key_Escape) {
+        deleteToolWidgetOrClose();
+        e->accept();
+        return;
+    }
+
     const bool textEditing =
       (m_toolWidget != nullptr) || (m_activeTool && m_activeTool->editMode());
 
@@ -1489,6 +1488,11 @@ void CaptureWidget::keyPressEvent(QKeyEvent* e)
         if (ShortcutMatcher::matches(
               e, cfg.shortcut(QStringLiteral("TYPE_BEAUTIFY")))) {
             triggerBeautifyAction();
+            return;
+        }
+        if (ShortcutMatcher::matches(
+              e, cfg.shortcut(QStringLiteral("TYPE_LAN_SEND")))) {
+            triggerLanSendAction();
             return;
         }
 
@@ -3282,5 +3286,31 @@ void CaptureWidget::triggerBeautifyAction()
     m_captureDone = true;
     hide();
     FlameshotDaemon::openBeautify(capture);
+    close();
+}
+
+void CaptureWidget::triggerLanSendAction()
+{
+    m_shiftPressedAlone = false;
+    if (m_toolWidget || (m_activeTool && m_activeTool->editMode())) {
+        return;
+    }
+    if (m_activeTool) {
+        commitCurrentTool();
+    }
+    if (m_hoverDetectMode && !m_hoverRect.isEmpty()) {
+        lockHoverSelection(m_hoverRect);
+    }
+    if (!m_selection || !m_selection->isVisible() ||
+        m_context.selection.isEmpty()) {
+        return;
+    }
+    const QPixmap capture = pixmap();
+    if (capture.isNull()) {
+        return;
+    }
+    m_captureDone = true;
+    hide();
+    FlameshotDaemon::sendImageToLan(capture);
     close();
 }

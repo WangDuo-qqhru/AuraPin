@@ -56,10 +56,11 @@ private slots:
         }
 
         GlobalShortcutFilter::saveHotkeys(
-          QStringLiteral("Alt+Q"), QStringLiteral("Ctrl+Shift+2"), false);
+          QStringLiteral("Alt+Q"), QStringLiteral("Ctrl+Shift+2"), false, QStringLiteral("Ctrl+Shift+3"));
 
         QCOMPARE(GlobalShortcutFilter::loadCaptureHotkey(), QStringLiteral("Alt+Q"));
         QCOMPARE(GlobalShortcutFilter::loadPinHotkey(), QStringLiteral("Ctrl+Shift+2"));
+        QCOMPARE(GlobalShortcutFilter::loadLanSendHotkey(), QStringLiteral("Ctrl+Shift+3"));
         QCOMPARE(GlobalShortcutFilter::loadPrintScreenEnabled(), false);
 
         if (hadExisting) {

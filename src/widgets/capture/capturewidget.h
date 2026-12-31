@@ -110,6 +110,7 @@ private slots:
     void triggerLongCaptureAction();
     void triggerRecordAction();
     void triggerBeautifyAction();
+    void triggerLanSendAction();
 
 public:
     void removeToolObject(int index = -1);

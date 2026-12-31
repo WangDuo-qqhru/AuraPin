@@ -117,6 +117,7 @@ add_subdirectory(ocr)
 add_subdirectory(longcapture)
 add_subdirectory(recording)
 add_subdirectory(beautify)
+add_subdirectory(lanshare)
 
 
 set(FLAMESHOT_TS_FILES

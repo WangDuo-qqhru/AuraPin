@@ -1,6 +1,9 @@
 #include "flameshotdaemon.h"
 #include "beautify/beautifydialog.h"
 #include "core/flameshot.h"
+#include "lanshare/lanreceiveprompt.h"
+#include "lanshare/lansenddialog.h"
+#include "lanshare/lanshareservice.h"
 #include "longcapture/longcapturewidget.h"
 #include "ocr/ocrformatter.h"
 #include "ocr/ocrresultdialog.h"
@@ -23,6 +26,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QIODevice>
+#include <QMimeData>
 #include <QPixmap>
 #include <QRect>
 #include <QSettings>
@@ -293,6 +297,58 @@ void FlameshotDaemon::openBeautify(const QPixmap& capture)
     QDataStream stream(&data, QIODevice::WriteOnly);
     stream << QStringLiteral("openBeautify") << capture
            << capture.devicePixelRatio();
+    kdsa.sendMessage(data);
+#endif
+}
+
+void FlameshotDaemon::sendImageToLan(const QPixmap& capture)
+{
+    if (capture.isNull()) {
+        return;
+    }
+    if (instance()) {
+        instance()->showLanSendImage(capture);
+        return;
+    }
+#if defined(USE_KDSINGLEAPPLICATION) &&                                        \
+  (defined(Q_OS_MACOS) || defined(Q_OS_WIN))
+    auto kdsa = KDSingleApplication(QStringLiteral("org.aurapin.AuraPin"));
+    QByteArray data;
+    QDataStream stream(&data, QIODevice::WriteOnly);
+    stream << QStringLiteral("sendImageToLan") << capture
+           << capture.devicePixelRatio();
+    kdsa.sendMessage(data);
+#endif
+}
+
+void FlameshotDaemon::sendTextToLan(const QString& text)
+{
+    if (instance()) {
+        instance()->showLanSendText(text);
+        return;
+    }
+#if defined(USE_KDSINGLEAPPLICATION) &&                                        \
+  (defined(Q_OS_MACOS) || defined(Q_OS_WIN))
+    auto kdsa = KDSingleApplication(QStringLiteral("org.aurapin.AuraPin"));
+    QByteArray data;
+    QDataStream stream(&data, QIODevice::WriteOnly);
+    stream << QStringLiteral("sendTextToLan") << text;
+    kdsa.sendMessage(data);
+#endif
+}
+
+void FlameshotDaemon::sendClipboardToLan()
+{
+    if (instance()) {
+        instance()->showLanSendClipboard();
+        return;
+    }
+#if defined(USE_KDSINGLEAPPLICATION) &&                                        \
+  (defined(Q_OS_MACOS) || defined(Q_OS_WIN))
+    auto kdsa = KDSingleApplication(QStringLiteral("org.aurapin.AuraPin"));
+    QByteArray data;
+    QDataStream stream(&data, QIODevice::WriteOnly);
+    stream << QStringLiteral("sendClipboardToLan");
     kdsa.sendMessage(data);
 #endif
 }
@@ -686,6 +742,98 @@ void FlameshotDaemon::showBeautifyDialog(const QPixmap& capture)
     attachWidget(new BeautifyDialog(capture));
 }
 
+LanShareService* FlameshotDaemon::ensureLanShareService()
+{
+    if (m_lanShareService) {
+        return m_lanShareService;
+    }
+    m_lanShareService = new LanShareService(this);
+    connect(m_lanShareService,
+            &LanShareService::payloadReceived,
+            this,
+            [this](const LanProtocol::Payload& payload) {
+                if (payload.type == LanProtocol::PayloadType::Image) {
+                    const QPixmap pm = QPixmap::fromImage(payload.image);
+                    if (!pm.isNull()) {
+                        m_hostingClipboard = true;
+                        QClipboard* clipboard = QApplication::clipboard();
+                        clipboard->blockSignals(true);
+                        m_clipboardSignalBlocked = true;
+                        saveToClipboard(pm);
+                        clipboard->blockSignals(false);
+                        GlassToast::showMessage(
+                          QStringLiteral("已接收来自「%1」的图片 (%2×%3)，可直接 Ctrl+V 粘贴")
+                            .arg(payload.senderName)
+                            .arg(payload.width)
+                            .arg(payload.height));
+                    }
+                } else if (payload.type == LanProtocol::PayloadType::Text) {
+                    attachTextToClipboard(
+                      payload.text,
+                      QStringLiteral("已接收来自「%1」的文字 (%2 字)，可直接 Ctrl+V 粘贴")
+                        .arg(payload.senderName)
+                        .arg(payload.charCount));
+                }
+                scheduleIdleTrim(3000);
+            });
+    connect(m_lanShareService,
+            &LanShareService::incomingConfirmationRequired,
+            this,
+            [this](quint64 transferId, const LanProtocol::Payload& payload) {
+                auto* prompt = new LanReceivePrompt(transferId, payload);
+                connect(prompt,
+                        &LanReceivePrompt::decided,
+                        m_lanShareService,
+                        &LanShareService::respondToIncoming);
+                prompt->show();
+                prompt->raise();
+            });
+    m_lanShareService->start();
+    return m_lanShareService;
+}
+
+void FlameshotDaemon::showLanSendImage(const QPixmap& capture)
+{
+    if (capture.isNull()) {
+        return;
+    }
+    auto* svc = ensureLanShareService();
+    if (m_activeLanSendDialog) {
+        m_activeLanSendDialog->close();
+    }
+    auto* dlg = new LanSendDialog(svc);
+    m_activeLanSendDialog = dlg;
+    dlg->setImagePayload(capture.toImage());
+    attachWidget(dlg);
+}
+
+void FlameshotDaemon::showLanSendText(const QString& text)
+{
+    auto* svc = ensureLanShareService();
+    if (m_activeLanSendDialog) {
+        m_activeLanSendDialog->close();
+    }
+    auto* dlg = new LanSendDialog(svc);
+    m_activeLanSendDialog = dlg;
+    dlg->setTextPayload(text);
+    attachWidget(dlg);
+}
+
+void FlameshotDaemon::showLanSendClipboard()
+{
+    const QClipboard* cb = QApplication::clipboard();
+    const QMimeData* mime = cb ? cb->mimeData() : nullptr;
+    if (mime && mime->hasImage()) {
+        const QImage img = cb->image();
+        if (!img.isNull()) {
+            showLanSendImage(QPixmap::fromImage(img));
+            return;
+        }
+    }
+    const QString txt = cb ? cb->text() : QString();
+    showLanSendText(txt);
+}
+
 void FlameshotDaemon::showWelcomeGuide()
 {
     if (m_welcomeDialog) {
@@ -810,6 +958,7 @@ void FlameshotDaemon::initTrayIcon()
         qApp->installNativeEventFilter(m_globalShortcutFilter);
     }
 #endif
+    ensureLanShareService();
 }
 
 #if defined(Q_OS_WIN)
@@ -1004,6 +1153,24 @@ void FlameshotDaemon::messageReceivedFromSecondaryInstance(
         if (!capture.isNull()) {
             FlameshotDaemon::instance()->showBeautifyDialog(capture);
         }
+    } else if (methodCall == QStringLiteral("sendImageToLan")) {
+        QPixmap capture;
+        qreal dpr = 0.0;
+        stream >> capture >> dpr;
+        if (stream.status() == QDataStream::Ok && dpr > 0.0) {
+            capture.setDevicePixelRatio(dpr);
+        }
+        if (!capture.isNull()) {
+            FlameshotDaemon::instance()->showLanSendImage(capture);
+        }
+    } else if (methodCall == QStringLiteral("sendTextToLan")) {
+        QString text;
+        stream >> text;
+        if (stream.status() == QDataStream::Ok) {
+            FlameshotDaemon::instance()->showLanSendText(text);
+        }
+    } else if (methodCall == QStringLiteral("sendClipboardToLan")) {
+        FlameshotDaemon::instance()->showLanSendClipboard();
     } else {
         qWarning() << "Received unknown message from second instance:"
                    << message;

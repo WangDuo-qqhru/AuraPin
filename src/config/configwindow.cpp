@@ -8,6 +8,8 @@
 #include "utils/winintegration.h"
 #endif
 #include "ocr/rapidocrengine.h"
+#include "lanshare/lanshareconfig.h"
+#include "lanshare/lanshareservice.h"
 #include "recording/screenrecorder.h"
 #include "tools/pin/pinwidget.h"
 #include "utils/confighandler.h"
@@ -34,6 +36,7 @@
 #include <QLabel>
 #include <QLinearGradient>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
@@ -203,6 +206,18 @@ protected:
                                            QPointF(ic.x() + 2.5, ic.y() + 5.5) }));
                 p.drawLine(QPointF(ic.x() - 2.5, ic.y()),
                            QPointF(ic.x() + 2.5, ic.y()));
+                break;
+            case 5: // LAN bidirectional arrows
+                p.drawLine(QPointF(ic.x() - 5.5, ic.y() - 2.5),
+                           QPointF(ic.x() + 5.5, ic.y() - 2.5));
+                p.drawPolyline(QPolygonF({ QPointF(ic.x() + 2.5, ic.y() - 5.0),
+                                           QPointF(ic.x() + 5.5, ic.y() - 2.5),
+                                           QPointF(ic.x() + 2.5, ic.y()) }));
+                p.drawLine(QPointF(ic.x() + 5.5, ic.y() + 2.5),
+                           QPointF(ic.x() - 5.5, ic.y() + 2.5));
+                p.drawPolyline(QPolygonF({ QPointF(ic.x() - 2.5, ic.y()),
+                                           QPointF(ic.x() - 5.5, ic.y() + 2.5),
+                                           QPointF(ic.x() - 2.5, ic.y() + 5.0) }));
                 break;
             default: // Terminal key
                 p.drawRoundedRect(QRectF(ic.x() - 6.0, ic.y() - 5.0, 12.0, 10.0), 2.0, 2.0);
@@ -384,6 +399,7 @@ void ConfigWindow::setupUi()
         QStringLiteral("标注默认"),
         QStringLiteral("贴图管理"),
         QStringLiteral("文字识别 (OCR)"),
+        QStringLiteral("跨电脑互传"),
         QStringLiteral("快捷键与系统")
     };
     for (int i = 0; i < navItems.size(); ++i) {
@@ -395,11 +411,6 @@ void ConfigWindow::setupUi()
         m_navButtons.append(btn);
     }
     navLayout->addStretch();
-
-    m_navFooterLabel = new QLabel(
-      QStringLiteral("● 本地离线运行 · 零联网零遥测"), m_navPane);
-    m_navFooterLabel->setObjectName(QStringLiteral("NavStatusFooter"));
-    navLayout->addWidget(m_navFooterLabel);
 
     // Right content column
     auto* rightPane = new QWidget(m_shell);
@@ -440,6 +451,7 @@ void ConfigWindow::setupUi()
     m_pageScrolls.append(wrapInScrollArea(buildAnnotationPage()));
     m_pageScrolls.append(wrapInScrollArea(buildPinPage()));
     m_pageScrolls.append(wrapInScrollArea(buildOcrPage()));
+    m_pageScrolls.append(wrapInScrollArea(buildLanSharePage()));
     m_pageScrolls.append(wrapInScrollArea(buildAboutPage()));
     for (QScrollArea* sa : m_pageScrolls) {
         m_stack->addWidget(sa);
@@ -1062,6 +1074,185 @@ QWidget* ConfigWindow::buildOcrPage()
     return page;
 }
 
+QWidget* ConfigWindow::buildLanSharePage()
+{
+    auto* page = new QWidget();
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(18, 4, 20, 20);
+    layout->setSpacing(14);
+
+    auto* mainCard = makeCard(
+      QStringLiteral("LAN // 06"),
+      QStringLiteral("局域网跨电脑互传（图片 / 文字）"),
+      QStringLiteral("仅同一局域网直连、零外网服务器、绝不监听日常剪贴板；支持 AES-256-GCM 端到端加密"));
+    auto* mLay = static_cast<QVBoxLayout*>(mainCard->layout());
+
+    auto* stRow = new QHBoxLayout();
+    auto* stLbl = new QLabel(QStringLiteral("本机接收服务状态"), mainCard);
+    stLbl->setProperty("rowTitle", true);
+    m_lanStatusBadge = new QLabel(mainCard);
+    m_lanStatusBadge->setProperty("monoBadge", true);
+    stRow->addWidget(stLbl);
+    stRow->addStretch();
+    stRow->addWidget(m_lanStatusBadge);
+    mLay->addLayout(stRow);
+
+    mLay->addWidget(makeSwitchRow(
+      QStringLiteral("启用局域网接收服务"),
+      QStringLiteral("开启后同局域网设备可发现本机并发送图片或文字（被动监听，无后台轮询）"),
+      &m_lanEnableCheck));
+    connect(m_lanEnableCheck, &QCheckBox::toggled, this, [this](bool on) {
+        if (m_loading) {
+            return;
+        }
+        LanShareConfig::setEnabled(on);
+        if (FlameshotDaemon::instance()) {
+            FlameshotDaemon::instance()->ensureLanShareService()->reloadConfig();
+        }
+        refreshLanShareStatusAndPeers();
+    });
+
+    auto* nameRow = new QHBoxLayout();
+    auto* nameLbl = new QLabel(QStringLiteral("本机设备昵称"), mainCard);
+    nameLbl->setProperty("rowTitle", true);
+    m_lanDeviceNameEdit = new QLineEdit(mainCard);
+    m_lanDeviceNameEdit->setPlaceholderText(QStringLiteral("输入便于同伴识别的名称"));
+    m_lanDeviceNameEdit->setFixedWidth(210);
+    auto* saveNameBtn = new QPushButton(QStringLiteral("保存"), mainCard);
+    saveNameBtn->setProperty("chipBtn", true);
+    saveNameBtn->setFixedHeight(30);
+    saveNameBtn->setCursor(Qt::PointingHandCursor);
+    connect(saveNameBtn, &QPushButton::clicked, this, [this]() {
+        LanShareConfig::setDeviceName(m_lanDeviceNameEdit->text());
+        m_lanDeviceNameEdit->setText(LanShareConfig::deviceName());
+        GlassToast::showMessage(QStringLiteral("设备昵称已更新"));
+    });
+    nameRow->addWidget(nameLbl);
+    nameRow->addStretch();
+    nameRow->addWidget(m_lanDeviceNameEdit);
+    nameRow->addWidget(saveNameBtn);
+    mLay->addLayout(nameRow);
+
+    auto* polRow = new QHBoxLayout();
+    auto* polLbl = new QLabel(QStringLiteral("安全接收策略"), mainCard);
+    polLbl->setProperty("rowTitle", true);
+    m_lanPolicyCombo = new QComboBox(mainCard);
+    m_lanPolicyCombo->addItems({
+      QStringLiteral("陌生设备首次弹窗确认（推荐）"),
+      QStringLiteral("仅允许已信任或同口令设备"),
+      QStringLiteral("自动接收所有局域网设备"),
+    });
+    LiquidGlass::styleComboBox(m_lanPolicyCombo);
+    connect(m_lanPolicyCombo,
+            qOverload<int>(&QComboBox::currentIndexChanged),
+            this,
+            [this](int idx) {
+                if (!m_loading && idx >= 0) {
+                    LanShareConfig::setReceivePolicy(
+                      static_cast<LanShareConfig::ReceivePolicy>(idx));
+                }
+            });
+    polRow->addWidget(polLbl);
+    polRow->addStretch();
+    polRow->addWidget(m_lanPolicyCombo);
+    mLay->addLayout(polRow);
+
+    auto* passRow = new QHBoxLayout();
+    auto* passLbl = new QLabel(QStringLiteral("团队共享加密口令（可选）"), mainCard);
+    passLbl->setProperty("rowTitle", true);
+    m_lanPassphraseEdit = new QLineEdit(mainCard);
+    m_lanPassphraseEdit->setEchoMode(QLineEdit::Password);
+    m_lanPassphraseEdit->setPlaceholderText(QStringLiteral("留空则按单设备信任加密"));
+    m_lanPassphraseEdit->setFixedWidth(180);
+    auto* eyeBtn = new QPushButton(QStringLiteral("显隐"), mainCard);
+    eyeBtn->setProperty("chipBtn", true);
+    eyeBtn->setFixedHeight(30);
+    eyeBtn->setCursor(Qt::PointingHandCursor);
+    connect(eyeBtn, &QPushButton::clicked, this, [this]() {
+        const bool hidden =
+          m_lanPassphraseEdit->echoMode() == QLineEdit::Password;
+        m_lanPassphraseEdit->setEchoMode(
+          hidden ? QLineEdit::Normal : QLineEdit::Password);
+    });
+    auto* savePassBtn = new QPushButton(QStringLiteral("应用"), mainCard);
+    savePassBtn->setProperty("chipBtn", true);
+    savePassBtn->setFixedHeight(30);
+    savePassBtn->setCursor(Qt::PointingHandCursor);
+    connect(savePassBtn, &QPushButton::clicked, this, [this]() {
+        LanShareConfig::setRoomPassphrase(m_lanPassphraseEdit->text());
+        GlassToast::showMessage(
+          m_lanPassphraseEdit->text().isEmpty()
+            ? QStringLiteral("已关闭共享口令加密")
+            : QStringLiteral("已启用共享口令 AES-256-GCM 加密"));
+        refreshLanShareStatusAndPeers();
+    });
+    passRow->addWidget(passLbl);
+    passRow->addStretch();
+    passRow->addWidget(m_lanPassphraseEdit);
+    passRow->addWidget(eyeBtn);
+    passRow->addWidget(savePassBtn);
+    mLay->addLayout(passRow);
+
+    auto* fwTip = new QLabel(
+      QStringLiteral("提示：首次在局域网接收时若弹出 Windows 防火墙，请允许「专用网络」访问。"),
+      mainCard);
+    fwTip->setProperty("rowDesc", true);
+    fwTip->setWordWrap(true);
+    mLay->addWidget(fwTip);
+    layout->addWidget(mainCard);
+
+    auto* trustCard = makeCard(
+      QStringLiteral("TRUST // 07"),
+      QStringLiteral("已信任设备管理"),
+      QStringLiteral("已信任设备之间自动使用独立 256-bit 密钥加密传输，收到内容直接写入剪贴板"));
+    auto* tLay = static_cast<QVBoxLayout*>(trustCard->layout());
+
+    m_lanTrustedList = new QListWidget(trustCard);
+    m_lanTrustedList->setFixedHeight(136);
+    m_lanTrustedList->setStyleSheet(
+      QStringLiteral("QListWidget { background: rgba(255,255,255,180); "
+                     "border: 1px solid rgba(15,45,95,30); border-radius: 8px; padding: 4px; }"
+                     "QListWidget::item { padding: 6px 8px; border-radius: 6px; }"));
+    tLay->addWidget(m_lanTrustedList);
+
+    m_lanTrustedEmptyLabel = new QLabel(
+      QStringLiteral("暂无已信任设备（收到陌生设备传输时点击「始终信任并接收」即可自动添加）"),
+      trustCard);
+    m_lanTrustedEmptyLabel->setProperty("rowDesc", true);
+    m_lanTrustedEmptyLabel->setWordWrap(true);
+    tLay->addWidget(m_lanTrustedEmptyLabel);
+
+    auto* tBtnRow = new QHBoxLayout();
+    auto* removeTrustedBtn = new QPushButton(QStringLiteral("移除选中设备"), trustCard);
+    removeTrustedBtn->setProperty("chipBtn", true);
+    removeTrustedBtn->setFixedHeight(30);
+    connect(removeTrustedBtn, &QPushButton::clicked, this, [this]() {
+        auto* item = m_lanTrustedList ? m_lanTrustedList->currentItem() : nullptr;
+        if (!item) {
+            return;
+        }
+        const QString devId = item->data(Qt::UserRole).toString();
+        LanShareConfig::removeTrustedPeer(devId);
+        refreshLanShareStatusAndPeers();
+    });
+
+    auto* clearTrustedBtn = new QPushButton(QStringLiteral("清空全部信任"), trustCard);
+    clearTrustedBtn->setProperty("dangerPill", true);
+    clearTrustedBtn->setFixedHeight(30);
+    connect(clearTrustedBtn, &QPushButton::clicked, this, [this]() {
+        LanShareConfig::clearTrustedPeers();
+        refreshLanShareStatusAndPeers();
+    });
+    tBtnRow->addWidget(removeTrustedBtn);
+    tBtnRow->addWidget(clearTrustedBtn);
+    tBtnRow->addStretch();
+    tLay->addLayout(tBtnRow);
+
+    layout->addWidget(trustCard);
+    layout->addStretch();
+    return page;
+}
+
 QWidget* ConfigWindow::buildAboutPage()
 {
     auto* page = new QWidget();
@@ -1092,6 +1283,7 @@ QWidget* ConfigWindow::buildAboutPage()
     };
     makeGlobalKeyRow(QStringLiteral("全局截图快捷键"), &m_captureHotkeyEdit);
     makeGlobalKeyRow(QStringLiteral("剪贴板贴图快捷键"), &m_pinHotkeyEdit);
+    makeGlobalKeyRow(QStringLiteral("跨电脑快传快捷键"), &m_lanSendHotkeyEdit);
 
     connect(m_captureHotkeyEdit,
             &QKeySequenceEdit::keySequenceChanged,
@@ -1102,6 +1294,14 @@ QWidget* ConfigWindow::buildAboutPage()
                 }
             });
     connect(m_pinHotkeyEdit,
+            &QKeySequenceEdit::keySequenceChanged,
+            this,
+            [this]() {
+                if (!m_loading) {
+                    updateGlobalHotkeyDirtyState(true);
+                }
+            });
+    connect(m_lanSendHotkeyEdit,
             &QKeySequenceEdit::keySequenceChanged,
             this,
             [this]() {
@@ -1128,13 +1328,14 @@ QWidget* ConfigWindow::buildAboutPage()
     m_applyHotkeyBtn->setCursor(Qt::PointingHandCursor);
     connect(m_applyHotkeyBtn, &QPushButton::clicked, this, &ConfigWindow::applyCustomHotkeys);
 
-    auto* resetHkBtn = new QPushButton(QStringLiteral("恢复默认 (Ctrl+1 / Ctrl+2)"), hotkeyCard);
+    auto* resetHkBtn = new QPushButton(QStringLiteral("恢复默认 (Ctrl+1/2/3)"), hotkeyCard);
     resetHkBtn->setProperty("chipBtn", true);
     resetHkBtn->setFixedHeight(32);
     resetHkBtn->setCursor(Qt::PointingHandCursor);
     connect(resetHkBtn, &QPushButton::clicked, this, [this]() {
         m_captureHotkeyEdit->setKeySequence(QKeySequence(QStringLiteral("Ctrl+1")));
         m_pinHotkeyEdit->setKeySequence(QKeySequence(QStringLiteral("Ctrl+2")));
+        m_lanSendHotkeyEdit->setKeySequence(QKeySequence(QStringLiteral("Ctrl+3")));
         m_printScreenCheck->setChecked(true);
         applyCustomHotkeys();
     });
@@ -1308,6 +1509,7 @@ QWidget* ConfigWindow::buildAboutPage()
             { QStringLiteral("TYPE_LONG_CAPTURE"), QStringLiteral("启动滚动长截图") },
             { QStringLiteral("TYPE_RECORD_SCREEN"), QStringLiteral("启动区域录屏 / GIF") },
             { QStringLiteral("TYPE_BEAUTIFY"), QStringLiteral("打开截图美化导出面板") },
+            { QStringLiteral("TYPE_LAN_SEND"), QStringLiteral("局域网发送到其他电脑") },
             { QStringLiteral("TYPE_AUTO_FIT"), QStringLiteral("选区任意位置自适应贴合内容") },
             { QStringLiteral("TYPE_CLEAR_ANNOTATIONS"), QStringLiteral("一键清除全部标注") },
             { QStringLiteral("TYPE_UNDO"), QStringLiteral("撤销上一步标注") },
@@ -1437,8 +1639,8 @@ QWidget* ConfigWindow::buildAboutPage()
 
     auto* aboutCard = makeCard(
       QStringLiteral("CORE // 09"),
-      QStringLiteral("配置管理与本地隐私声明"),
-      QStringLiteral("定制精简离线版：无广告、无后台遥测、无强制联网，所有截图与识别均在本机完成。"));
+      QStringLiteral("配置管理与隐私声明"),
+      QStringLiteral("纯净轻量、无广告、无后台遥测；截图、OCR 与局域网快传均在本地或内网完成。"));
     auto* aLay = static_cast<QVBoxLayout*>(aboutCard->layout());
 
     m_configPathLabel = new QLabel(aboutCard);
@@ -1547,16 +1749,20 @@ void ConfigWindow::selectNavIndex(int index)
         m_navButtons.at(i)->update();
     }
     if (m_activeNav == 5) {
+        refreshLanShareStatusAndPeers();
+    }
+    if (m_activeNav == 6) {
         refreshMemoryStatusLabel();
     }
     if (m_telemetryLabel) {
-        static const char* kTelemetry[6] = {
+        static const char* kTelemetry[7] = {
             "SYS.01 // APPEARANCE & STORAGE",
             "SYS.02 // CAPTURE & SMART SNAP",
             "SYS.03 // ANNOTATION DEFAULTS",
             "SYS.04 // PIN & DESKTOP DECK",
             "SYS.05 // LOCAL OFFLINE OCR",
-            "SYS.06 // KEYBINDS & SYSTEM CORE"
+            "SYS.06 // LAN CROSS-DEVICE DROP",
+            "SYS.07 // KEYBINDS & SYSTEM CORE"
         };
         m_telemetryLabel->setText(QLatin1String(kTelemetry[m_activeNav]));
     }
@@ -1572,13 +1778,17 @@ void ConfigWindow::loadAllValues()
 #ifdef Q_OS_WIN
     const QString capHk = GlobalShortcutFilter::loadCaptureHotkey();
     const QString pinHk = GlobalShortcutFilter::loadPinHotkey();
+    const QString lanHk = GlobalShortcutFilter::loadLanSendHotkey();
     const bool prtScr = GlobalShortcutFilter::loadPrintScreenEnabled();
     const QKeySequence capSeq =
       QKeySequence::fromString(capHk, QKeySequence::PortableText);
     const QKeySequence pinSeq =
       QKeySequence::fromString(pinHk, QKeySequence::PortableText);
+    const QKeySequence lanSeq =
+      QKeySequence::fromString(lanHk, QKeySequence::PortableText);
     m_savedCaptureHotkey = capSeq.toString(QKeySequence::PortableText);
     m_savedPinHotkey = pinSeq.toString(QKeySequence::PortableText);
+    m_savedLanSendHotkey = lanSeq.toString(QKeySequence::PortableText);
     if (m_captureHotkeyEdit) {
         m_captureHotkeyEdit->blockSignals(true);
         m_captureHotkeyEdit->setKeySequence(capSeq);
@@ -1588,6 +1798,11 @@ void ConfigWindow::loadAllValues()
         m_pinHotkeyEdit->blockSignals(true);
         m_pinHotkeyEdit->setKeySequence(pinSeq);
         m_pinHotkeyEdit->blockSignals(false);
+    }
+    if (m_lanSendHotkeyEdit) {
+        m_lanSendHotkeyEdit->blockSignals(true);
+        m_lanSendHotkeyEdit->setKeySequence(lanSeq);
+        m_lanSendHotkeyEdit->blockSignals(false);
     }
     if (m_printScreenCheck) {
         m_printScreenCheck->setChecked(prtScr);
@@ -1668,6 +1883,21 @@ void ConfigWindow::loadAllValues()
       qBound(0, savedLayout, m_ocrLayoutCombo->count() - 1));
     m_ocrDirectCopyCheck->setChecked(directCopy);
 
+    if (m_lanEnableCheck) {
+        m_lanEnableCheck->setChecked(LanShareConfig::isEnabled());
+    }
+    if (m_lanDeviceNameEdit) {
+        m_lanDeviceNameEdit->setText(LanShareConfig::deviceName());
+    }
+    if (m_lanPolicyCombo) {
+        m_lanPolicyCombo->setCurrentIndex(
+          static_cast<int>(LanShareConfig::receivePolicy()));
+    }
+    if (m_lanPassphraseEdit) {
+        m_lanPassphraseEdit->setText(LanShareConfig::roomPassphrase());
+    }
+    refreshLanShareStatusAndPeers();
+
     m_configPathLabel->setText(
       QStringLiteral("配置文件：%1\n录屏引擎：%2")
         .arg(QDir::toNativeSeparators(cfg.configFilePath()),
@@ -1680,6 +1910,41 @@ void ConfigWindow::loadAllValues()
         updateColorSwatchStyles();
     }
     refreshMemoryStatusLabel();
+}
+
+void ConfigWindow::refreshLanShareStatusAndPeers()
+{
+    if (m_lanStatusBadge) {
+        auto* svc = FlameshotDaemon::instance()
+                      ? FlameshotDaemon::instance()->ensureLanShareService()
+                      : nullptr;
+        if (svc && svc->isRunning() && LanShareConfig::isEnabled()) {
+            const QStringList ips = svc->localLanIps();
+            const QString ip =
+              ips.isEmpty() ? QStringLiteral("127.0.0.1") : ips.first();
+            m_lanStatusBadge->setStyleSheet(
+              QStringLiteral("color: #00B87A; font-weight: 700;"));
+            m_lanStatusBadge->setText(
+              QStringLiteral("● ONLINE · %1:%2").arg(ip).arg(svc->tcpListenPort()));
+        } else {
+            m_lanStatusBadge->setStyleSheet(
+              QStringLiteral("color: #8898B0; font-weight: 600;"));
+            m_lanStatusBadge->setText(QStringLiteral("● OFFLINE"));
+        }
+    }
+    if (m_lanTrustedList && m_lanTrustedEmptyLabel) {
+        m_lanTrustedList->clear();
+        const auto peers = LanShareConfig::trustedPeers();
+        m_lanTrustedList->setVisible(!peers.isEmpty());
+        m_lanTrustedEmptyLabel->setVisible(peers.isEmpty());
+        for (const auto& tp : peers) {
+            auto* item = new QListWidgetItem(
+              QStringLiteral("%1   (%2) · 256-bit 加密已绑定")
+                .arg(tp.deviceName, tp.lastIp),
+              m_lanTrustedList);
+            item->setData(Qt::UserRole, tp.deviceId);
+        }
+    }
 }
 
 void ConfigWindow::refreshMemoryStatusLabel()
@@ -1814,6 +2079,9 @@ void ConfigWindow::resetAllShortcuts()
     if (m_pinHotkeyEdit) {
         m_pinHotkeyEdit->setKeySequence(QKeySequence(QStringLiteral("Ctrl+2")));
     }
+    if (m_lanSendHotkeyEdit) {
+        m_lanSendHotkeyEdit->setKeySequence(QKeySequence(QStringLiteral("Ctrl+3")));
+    }
     if (m_printScreenCheck) {
         m_printScreenCheck->setChecked(true);
     }
@@ -1838,10 +2106,15 @@ void ConfigWindow::updateGlobalHotkeyDirtyState(bool updateStatusLabel)
       m_pinHotkeyEdit
         ? m_pinHotkeyEdit->keySequence().toString(QKeySequence::PortableText)
         : m_savedPinHotkey;
+    const QString curLan =
+      m_lanSendHotkeyEdit
+        ? m_lanSendHotkeyEdit->keySequence().toString(QKeySequence::PortableText)
+        : m_savedLanSendHotkey;
 
     const bool capDirty = (curCap != m_savedCaptureHotkey);
     const bool pinDirty = (curPin != m_savedPinHotkey);
-    const bool anyDirty = capDirty || pinDirty;
+    const bool lanDirty = (curLan != m_savedLanSendHotkey);
+    const bool anyDirty = capDirty || pinDirty || lanDirty;
 
     auto repolish = [](QWidget* w) {
         if (w && w->style()) {
@@ -1858,6 +2131,10 @@ void ConfigWindow::updateGlobalHotkeyDirtyState(bool updateStatusLabel)
     if (m_pinHotkeyEdit) {
         m_pinHotkeyEdit->setProperty("dirty", pinDirty);
         repolish(m_pinHotkeyEdit);
+    }
+    if (m_lanSendHotkeyEdit) {
+        m_lanSendHotkeyEdit->setProperty("dirty", lanDirty);
+        repolish(m_lanSendHotkeyEdit);
     }
     if (m_applyHotkeyBtn) {
         m_applyHotkeyBtn->setProperty("dirty", anyDirty);
@@ -1892,18 +2169,24 @@ void ConfigWindow::applyCustomHotkeys()
       m_pinHotkeyEdit
         ? m_pinHotkeyEdit->keySequence().toString(QKeySequence::PortableText)
         : QStringLiteral("Ctrl+2");
+    const QString lanStr =
+      m_lanSendHotkeyEdit
+        ? m_lanSendHotkeyEdit->keySequence().toString(QKeySequence::PortableText)
+        : QStringLiteral("Ctrl+3");
     const bool prtScr =
       m_printScreenCheck ? m_printScreenCheck->isChecked() : true;
 
-    GlobalShortcutFilter::saveHotkeys(capStr, pinStr, prtScr);
+    GlobalShortcutFilter::saveHotkeys(capStr, pinStr, prtScr, lanStr);
     m_savedCaptureHotkey = capStr;
     m_savedPinHotkey = pinStr;
+    m_savedLanSendHotkey = lanStr;
     updateGlobalHotkeyDirtyState(false);
 
     if (FlameshotDaemon::instance()) {
         const auto res = FlameshotDaemon::instance()->reloadGlobalHotkeys();
         if (m_hotkeyStatusLabel) {
-            if (res.captureOk && res.pinOk && res.printScreenOk) {
+            if (res.captureOk && res.pinOk && res.lanSendOk &&
+                res.printScreenOk) {
                 m_hotkeyStatusLabel->setStyleSheet(
                   QStringLiteral("color: #00E59B; font-weight: 600;"));
                 m_hotkeyStatusLabel->setText(QStringLiteral("● 热键已保存并实时生效"));
@@ -1994,8 +2277,6 @@ void ConfigWindow::applyTheme()
         "font-size: 16px; font-weight: 700; }"
         "QLabel#NavSubtitle { color: %7; font-family: 'Consolas'; "
         "font-size: 10.5px; font-weight: 600; }"
-        "QLabel#NavStatusFooter { color: %7; font-family: 'Consolas'; "
-        "font-size: 9.5px; }"
         "QLabel#TelemetryTitle { color: %7; font-family: 'Consolas'; "
         "font-size: 11px; font-weight: 600; letter-spacing: 0.8px; }"
         "QLabel[cardTitle=\"true\"] { color: %3; font-family: 'Microsoft YaHei UI'; "

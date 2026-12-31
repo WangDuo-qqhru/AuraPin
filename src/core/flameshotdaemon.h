@@ -19,6 +19,8 @@ class QDBusConnection;
 class TrayIcon;
 class CaptureWidget;
 class RapidOcrEngine;
+class LanShareService;
+class LanSendDialog;
 class QTimer;
 
 #if !defined(DISABLE_UPDATE_CHECKER)
@@ -40,6 +42,9 @@ public:
     static void startRecording(const QRect& logicalRect,
                                const QRect& physicalRect);
     static void openBeautify(const QPixmap& capture);
+    static void sendImageToLan(const QPixmap& capture);
+    static void sendTextToLan(const QString& text);
+    static void sendClipboardToLan();
     static void pinFromClipboard();
     static void copyToClipboard(const QPixmap& capture);
     static void copyToClipboard(const QString& text,
@@ -62,6 +67,10 @@ public:
     void openLongCapture(const QRect& logicalRect, const QRect& physicalRect);
     void openRecording(const QRect& logicalRect, const QRect& physicalRect);
     void showBeautifyDialog(const QPixmap& capture);
+    void showLanSendImage(const QPixmap& capture);
+    void showLanSendText(const QString& text);
+    void showLanSendClipboard();
+    LanShareService* ensureLanShareService();
     void showWelcomeGuide();
     void disableAllPinClickThrough();
     void closeAllPins();
@@ -124,6 +133,8 @@ private:
     QPointer<QWidget> m_activeLongCapture;
     QPointer<QWidget> m_activeRecorder;
     QPointer<QWidget> m_welcomeDialog;
+    LanShareService* m_lanShareService{ nullptr };
+    QPointer<LanSendDialog> m_activeLanSendDialog;
 #ifdef Q_OS_WIN
     GlobalShortcutFilter* m_globalShortcutFilter{ nullptr };
 #endif

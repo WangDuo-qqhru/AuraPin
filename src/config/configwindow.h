@@ -14,6 +14,7 @@ class QFrame;
 class QKeySequenceEdit;
 class QLabel;
 class QLineEdit;
+class QListWidget;
 class QPushButton;
 class QScrollArea;
 class QSlider;
@@ -49,6 +50,7 @@ private:
     QWidget* buildAnnotationPage();
     QWidget* buildPinPage();
     QWidget* buildOcrPage();
+    QWidget* buildLanSharePage();
     QWidget* buildAboutPage();
 
     QFrame* makeCard(const QString& tag,
@@ -111,7 +113,16 @@ private:
     QComboBox* m_ocrLayoutCombo{ nullptr };
     QCheckBox* m_ocrDirectCopyCheck{ nullptr };
 
-    // Page 6: Shortcuts & About
+    // Page 6: LAN Share
+    QCheckBox* m_lanEnableCheck{ nullptr };
+    QLabel* m_lanStatusBadge{ nullptr };
+    QLineEdit* m_lanDeviceNameEdit{ nullptr };
+    QComboBox* m_lanPolicyCombo{ nullptr };
+    QLineEdit* m_lanPassphraseEdit{ nullptr };
+    QListWidget* m_lanTrustedList{ nullptr };
+    QLabel* m_lanTrustedEmptyLabel{ nullptr };
+
+    // Page 7: Shortcuts & About
     struct AppShortcutRow
     {
         QString key;
@@ -131,9 +142,11 @@ private:
 
     QKeySequenceEdit* m_captureHotkeyEdit{ nullptr };
     QKeySequenceEdit* m_pinHotkeyEdit{ nullptr };
+    QKeySequenceEdit* m_lanSendHotkeyEdit{ nullptr };
     QPushButton* m_applyHotkeyBtn{ nullptr };
     QString m_savedCaptureHotkey;
     QString m_savedPinHotkey;
+    QString m_savedLanSendHotkey;
     QCheckBox* m_printScreenCheck{ nullptr };
     QCheckBox* m_disableWinSnippingCheck{ nullptr };
     QCheckBox* m_msScreenclipCheck{ nullptr };
@@ -142,7 +155,6 @@ private:
     QLabel* m_configPathLabel{ nullptr };
     QLabel* m_memoryStatusLabel{ nullptr };
     QLabel* m_subTitleLabel{ nullptr };
-    QLabel* m_navFooterLabel{ nullptr };
 
     void applyCustomHotkeys();
     void updateGlobalHotkeyDirtyState(bool updateStatusLabel = true);
@@ -151,6 +163,7 @@ private:
                              QKeySequenceEdit* edit);
     void filterShortcutRows(const QString& query);
     void resetAllShortcuts();
+    void refreshLanShareStatusAndPeers();
     void refreshMemoryStatusLabel();
     QString actionDisplayName(const QString& actionKey) const;
 

@@ -44,6 +44,7 @@ signals:
     void longCaptureButtonClicked();
     void recordButtonClicked();
     void beautifyButtonClicked();
+    void lanSendButtonClicked();
 
 public slots:
     void updatePosition(const QRect& selection);
@@ -63,6 +64,7 @@ private:
     QPushButton* m_longCaptureBtn{ nullptr };
     QPushButton* m_recordBtn{ nullptr };
     QPushButton* m_beautifyBtn{ nullptr };
+    QPushButton* m_lanSendBtn{ nullptr };
     QVector<CaptureToolButton*> m_vectorButtons;
     QVector<QFrame*> m_separators;
     QVector<QRect> m_screenRegions;

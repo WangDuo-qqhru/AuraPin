@@ -4,6 +4,8 @@
 
 #include "core/flameshot.h"
 #include "core/flameshotdaemon.h"
+#include "lanshare/lanshareconfig.h"
+#include "lanshare/lanshareservice.h"
 #ifdef Q_OS_WIN
 #include "core/globalshortcutfilter.h"
 #include "utils/winintegration.h"
@@ -276,8 +278,8 @@ private:
         p.drawRoundedRect(menuRect, 10.0, 10.0);
 
         const QStringList items = { QStringLiteral("立即截图"),
-                                    QStringLiteral("延迟截图 (3s/5s/10s)"),
                                     QStringLiteral("贴出剪贴板内容"),
+                                    QStringLiteral("跨电脑快传 (Ctrl+3)"),
                                     QStringLiteral("新手引导与偏好设置") };
         QFont mf(QStringLiteral("Microsoft YaHei UI"), 8);
         p.setFont(mf);
@@ -570,7 +572,7 @@ QWidget* WelcomeGuideDialog::buildStep1CapturePage()
         QStringLiteral("• 鼠标悬停自动吸附控件，Tab / 滚轮切换父子层级"),
         QStringLiteral("• 按 Alt 启用纯视觉射线，按 F 在任意位置自适应贴边"),
         QStringLiteral("• 悬停态可双击直接复制，或按 Enter / Ctrl+C 截取高亮框"),
-        QStringLiteral("• 放大镜支持 Shift 切色值格式、C 键一键复制颜色")
+        QStringLiteral("• 放大镜支持 Shift 切色值格式、C 键复制颜色；按 Esc 取消本次截图")
     };
     for (const QString& t : tips) {
         auto* l = new QLabel(t, card);
@@ -614,10 +616,10 @@ QWidget* WelcomeGuideDialog::buildStep2ToolboxPage()
     lay->setSpacing(12);
 
     auto* topRow = new QHBoxLayout();
-    auto* tag = new QLabel(QStringLiteral("STEP 02 // 全能本地工具箱"), page);
+    auto* tag = new QLabel(QStringLiteral("STEP 02 // 全能效率工具箱"), page);
     tag->setProperty("accentBadge", true);
     auto* h1 =
-      new QLabel(QStringLiteral("贴图、离线 OCR、长截图、录屏与美化一应俱全"), page);
+      new QLabel(QStringLiteral("贴图、跨电脑快传、OCR、长截图、录屏与美化一应俱全"), page);
     h1->setProperty("heroSubTitle", true);
     topRow->addWidget(tag);
     topRow->addSpacing(8);
@@ -634,21 +636,21 @@ QWidget* WelcomeGuideDialog::buildStep2ToolboxPage()
         { QStringLiteral("Ctrl+2 / Ctrl+T"),
           QStringLiteral("多类型桌面贴图"),
           QStringLiteral("将截图或剪贴板图像、颜色值、可拖出文件与文本便签置顶钉在屏幕上，支持滚轮缩放胶囊与双击关闭。") },
+        { QStringLiteral("Ctrl+3 / Shift+S"),
+          QStringLiteral("局域网跨电脑加密快传"),
+          QStringLiteral("同一 Wi-Fi/内网自动发现设备，手动互传高清图片与文字（不监听日常剪贴板），AES-256-GCM 加密直达对方剪贴板。") },
         { QStringLiteral("Shift+C"),
-          QStringLiteral("本地离线 RapidOCR"),
-          QStringLiteral("内置 PP-OCRv4 ONNX 模型，100% 离线中英多语提取，提供双栏原图比对框或静默识别直接复制。") },
+          QStringLiteral("本地 RapidOCR 文字识别"),
+          QStringLiteral("内置 PP-OCRv4 ONNX 模型，提供双栏原图比对框或静默识别直接复制，识别结果支持一键发送到局域网设备。") },
         { QStringLiteral("L"),
           QStringLiteral("滚动长截图自动拼接"),
           QStringLiteral("支持自动向下发送滚轮或手动滚动，内置粘性顶栏/底栏剔除与去重拼接。") },
         { QStringLiteral("G"),
-          QStringLiteral("局部录屏 MP4 / GIF"),
-          QStringLiteral("集成便携版 FFmpeg，支持 15-60 FPS H.264 视频与高画质 GIF，自绘框体免疫拍入。") },
-        { QStringLiteral("B"),
-          QStringLiteral("截图美化导出"),
-          QStringLiteral("一键套用极光渐变背景、圆角裁剪、立体扩散阴影与可选装饰顶栏，支持复制到剪贴板或贴图。") },
-        { QStringLiteral("托盘右键"),
-          QStringLiteral("3s / 5s / 10s 延迟截图"),
-          QStringLiteral("右下角弹出液态玻璃环形进度倒计时浮窗，方便捕捉右键菜单与悬停提示框。") }
+          QStringLiteral("原生录屏 MP4 / GIF"),
+          QStringLiteral("采用 Windows 原生 Media Foundation H.264 与内置 GIF89a 编码，15-60 FPS 流畅录制，自绘框体免疫拍入。") },
+        { QStringLiteral("B / 托盘"),
+          QStringLiteral("截图美化与延迟截图"),
+          QStringLiteral("一键套用极光渐变背景、圆角裁剪与立体阴影；托盘右键支持 3s / 5s / 10s 环形倒计时延迟截图。") }
     };
 
     auto* grid = new QGridLayout();
@@ -667,6 +669,8 @@ QWidget* WelcomeGuideDialog::buildStep2ToolboxPage()
         keyLbl->setProperty("keyPill", true);
         if (i == 0) {
             m_pinHotkeyPill = keyLbl;
+        } else if (i == 1) {
+            m_lanHotkeyPill = keyLbl;
         }
         head->addWidget(titleLbl, 1);
         head->addWidget(keyLbl);
@@ -775,6 +779,19 @@ QWidget* WelcomeGuideDialog::buildStep3CustomizePage()
     });
 #endif
 
+    addSwitchRow(QStringLiteral("启用局域网跨电脑接收"),
+                 QStringLiteral("同局域网设备可发现本机并发送图片或文字（陌生设备首次会弹窗确认防骚扰）"),
+                 &m_lanEnableCheck);
+    connect(m_lanEnableCheck, &QCheckBox::toggled, this, [this](bool on) {
+        if (m_loading) {
+            return;
+        }
+        LanShareConfig::setEnabled(on);
+        if (FlameshotDaemon::instance()) {
+            FlameshotDaemon::instance()->ensureLanShareService()->reloadConfig();
+        }
+    });
+
     lay->addWidget(sysCard);
     return page;
 }
@@ -798,7 +815,7 @@ QWidget* WelcomeGuideDialog::buildStep4TrayReadyPage()
 
     m_readySummaryLabel = new QLabel(
       QStringLiteral("点击右下角「开始使用」后，AuraPin 将退隐至 Windows 系统托盘。"
-                     "下次只需按下快捷键或点击托盘图标，即可毫秒级开启截图、贴图与离线识别。"),
+                     "下次只需按下快捷键或点击托盘图标，即可随时截图、贴图、跨电脑快传与文字识别。"),
       page);
     m_readySummaryLabel->setProperty("bodyText", true);
     m_readySummaryLabel->setWordWrap(true);
@@ -812,10 +829,10 @@ QWidget* WelcomeGuideDialog::buildStep4TrayReadyPage()
     const QVector<QPair<QString, QString>> cheats = {
         { QStringLiteral("智能截图"), QStringLiteral("Ctrl+1 / PrtSc") },
         { QStringLiteral("剪贴板贴图"), QStringLiteral("Ctrl+2") },
-        { QStringLiteral("本地 OCR"), QStringLiteral("Shift+C") },
-        { QStringLiteral("长截图 / 录屏"), QStringLiteral("L / G") },
-        { QStringLiteral("美化导出"), QStringLiteral("B") },
-        { QStringLiteral("帮助速查卡"), QStringLiteral("F1") },
+        { QStringLiteral("局域网跨电脑快传"), QStringLiteral("Ctrl+3 / Shift+S") },
+        { QStringLiteral("文字识别 / 长图 / 录屏"), QStringLiteral("Shift+C / L / G") },
+        { QStringLiteral("美化导出 / 帮助速查卡"), QStringLiteral("B / F1") },
+        { QStringLiteral("取消本次截图"), QStringLiteral("Esc") },
     };
     for (int i = 0; i < cheats.size(); ++i) {
         auto* nameLbl = new QLabel(cheats.at(i).first, cheatCard);
@@ -894,10 +911,14 @@ void WelcomeGuideDialog::refreshDynamicLabels()
     if (m_pageAutostartCheck) {
         m_pageAutostartCheck->setChecked(autoStart);
     }
+    if (m_lanEnableCheck) {
+        m_lanEnableCheck->setChecked(LanShareConfig::isEnabled());
+    }
 
 #ifdef Q_OS_WIN
     const QString capHk = GlobalShortcutFilter::loadCaptureHotkey();
     const QString pinHk = GlobalShortcutFilter::loadPinHotkey();
+    const QString lanHk = GlobalShortcutFilter::loadLanSendHotkey();
     const bool prtScr = GlobalShortcutFilter::loadPrintScreenEnabled();
 
     if (m_prtscEnableCheck) {
@@ -926,6 +947,17 @@ void WelcomeGuideDialog::refreshDynamicLabels()
               ShortcutMatcher::displayLabel(inCapPin));
         }
         m_pinHotkeyPill->setText(label);
+    }
+    if (m_lanHotkeyPill) {
+        const QString inCapLan =
+          ConfigHandler().shortcut(QStringLiteral("TYPE_LAN_SEND"));
+        QString label =
+          lanHk.isEmpty() ? QStringLiteral("Ctrl+3") : lanHk;
+        if (!inCapLan.isEmpty()) {
+            label += QStringLiteral(" / %1").arg(
+              ShortcutMatcher::displayLabel(inCapLan));
+        }
+        m_lanHotkeyPill->setText(label);
     }
 #endif
     m_loading = false;

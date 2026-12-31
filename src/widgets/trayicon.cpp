@@ -136,10 +136,16 @@ void TrayIcon::initMenu()
 
     auto* pinClipboardAction =
       new QAction(QStringLiteral("贴出剪贴板内容"), this);
-    connect(m_menu, &QMenu::aboutToShow, this, [this, pinClipboardAction]() {
+    auto* lanSendAction =
+      new QAction(QStringLiteral("跨电脑快传... (Ctrl+3)"), this);
+    connect(m_menu,
+            &QMenu::aboutToShow,
+            this,
+            [this, pinClipboardAction, lanSendAction]() {
 #ifdef Q_OS_WIN
         const QString capKey = GlobalShortcutFilter::loadCaptureHotkey();
         const QString pinKey = GlobalShortcutFilter::loadPinHotkey();
+        const QString lanKey = GlobalShortcutFilter::loadLanSendHotkey();
         if (m_captureAction) {
             m_captureAction->setText(
               capKey.isEmpty() ? QStringLiteral("立即截图")
@@ -148,10 +154,16 @@ void TrayIcon::initMenu()
         pinClipboardAction->setText(
           pinKey.isEmpty() ? QStringLiteral("贴出剪贴板内容")
                            : QStringLiteral("贴出剪贴板内容 (%1)").arg(pinKey));
+        lanSendAction->setText(
+          lanKey.isEmpty() ? QStringLiteral("跨电脑快传...")
+                           : QStringLiteral("跨电脑快传... (%1)").arg(lanKey));
 #endif
     });
     connect(pinClipboardAction, &QAction::triggered, this, []() {
         QTimer::singleShot(80, []() { FlameshotDaemon::pinFromClipboard(); });
+    });
+    connect(lanSendAction, &QAction::triggered, this, []() {
+        QTimer::singleShot(80, []() { FlameshotDaemon::sendClipboardToLan(); });
     });
 
     auto* restorePinsAction =
@@ -213,6 +225,7 @@ void TrayIcon::initMenu()
     m_menu->addAction(m_captureAction);
     m_menu->addMenu(m_delayMenu);
     m_menu->addAction(pinClipboardAction);
+    m_menu->addAction(lanSendAction);
     m_menu->addSeparator();
     m_menu->addAction(restorePinsAction);
     m_menu->addAction(closeAllPinsAction);

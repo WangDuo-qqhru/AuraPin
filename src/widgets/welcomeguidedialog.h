@@ -59,6 +59,7 @@ private:
     QLabel* m_stepIndicatorLabel{ nullptr };
     QLabel* m_captureHotkeyPill{ nullptr };
     QLabel* m_pinHotkeyPill{ nullptr };
+    QLabel* m_lanHotkeyPill{ nullptr };
     QLabel* m_readySummaryLabel{ nullptr };
 
     QPushButton* m_skipBtn{ nullptr };
@@ -73,6 +74,7 @@ private:
     QCheckBox* m_pageAutostartCheck{ nullptr };
     QCheckBox* m_prtscEnableCheck{ nullptr };
     QCheckBox* m_disableWinSnipCheck{ nullptr };
+    QCheckBox* m_lanEnableCheck{ nullptr };
 
     int m_currentStep{ 0 };
     int m_appliedThemeId{ -1 };

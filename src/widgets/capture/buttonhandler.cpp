@@ -260,6 +260,34 @@ void ButtonHandler::init()
             this,
             &ButtonHandler::beautifyButtonClicked);
 
+    // 局域网发送（纸飞机矢量图标）
+    QPixmap lanPm(20, 20);
+    lanPm.fill(Qt::transparent);
+    {
+        QPainter lnp(&lanPm);
+        lnp.setRenderHint(QPainter::Antialiasing, true);
+        lnp.setPen(QPen(pal.accent, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        lnp.setBrush(QColor(pal.accent.red(), pal.accent.green(), pal.accent.blue(), 42));
+        QPolygonF plane;
+        plane << QPointF(17.5, 3.0) << QPointF(2.5, 9.2) << QPointF(8.6, 11.4)
+              << QPointF(10.8, 17.5);
+        lnp.drawPolygon(plane);
+        lnp.drawLine(QPointF(8.6, 11.4), QPointF(17.5, 3.0));
+    }
+    m_lanSendBtn = new QPushButton(m_toolbar);
+    m_lanSendBtn->setIcon(QIcon(lanPm));
+    m_lanSendBtn->setIconSize(QSize(18, 18));
+    m_lanSendBtn->setFixedSize(30, 30);
+    m_lanSendBtn->setCursor(Qt::PointingHandCursor);
+    m_lanSendBtn->setToolTip(
+      formatTip(QStringLiteral("局域网发送到其他电脑"),
+                QStringLiteral("TYPE_LAN_SEND")));
+    m_lanSendBtn->setStyleSheet(actionBtnStyle);
+    connect(m_lanSendBtn,
+            &QPushButton::clicked,
+            this,
+            &ButtonHandler::lanSendButtonClicked);
+
     m_toolbar->hide();
 }
 
@@ -364,6 +392,10 @@ void ButtonHandler::rebuildToolbarLayout()
             if (m_beautifyBtn) {
                 m_beautifyBtn->show();
                 layout->addWidget(m_beautifyBtn);
+            }
+            if (m_lanSendBtn) {
+                m_lanSendBtn->show();
+                layout->addWidget(m_lanSendBtn);
             }
             separatorInserted = true;
         }

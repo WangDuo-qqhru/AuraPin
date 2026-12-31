@@ -22,6 +22,7 @@
 - **像素级放大镜 & 精密选区操控**：实时高清网格放大镜（`Shift` 切换 `HEX/RGB/HSV/HSL`、`C` 复制颜色、`P` 切全局/相对坐标、`W/A/S/D` 1px 移动或缩放），搭配选区 `1px` 四向移动、单边/对称 `2px` 缩放、`Ctrl+A` 全屏选区与独立侧边工具面板。
 - **多类型桌面悬浮贴图 (`Ctrl+2` / `Ctrl+T`)**：自动识别剪贴板 **图像 / 颜色卡片（色值互转）/ 文件卡片（支持拖出）/ 文本便签** 并置顶显示，支持滚轮缩放实时百分比胶囊、透明度调节、90° 旋转、鼠标穿透与一键恢复、双击快速关闭。
 - **全套本地离线工具引擎**：内嵌 **RapidOCR-json (PP-OCRv4 中英通用模型)**（`Shift+C`，双栏对照或静默直接复制）、**滚动长截图**（`L`，自动滚轮与粘性栏去重）、**Windows 原生 Media Foundation H.264 MP4 / 内置 GIF 录屏**（`G`，`WDA_EXCLUDEFROMCAPTURE` 免疫自绘框拍入）、**截图美化导出**（`B`，极光渐变/圆角/立体阴影）与 **延迟截图**（`3s / 5s / 10s` 环形倒计时浮窗）。
+- **局域网跨电脑加密快传 (`Ctrl+3` / `Shift+S`)**：同一 Wi-Fi/内网零配置自动发现设备，支持在电脑之间手动互传**高清图片**与**纯文本**（不监听日常剪贴板、零后台轮询）；支持陌生设备首次确认防骚扰、信任后自动绑定 256-bit 密钥以及可选团队共享口令，全程采用 Win32 CNG **AES-256-GCM** 加密，接收后直接写入对方剪贴板并弹出轻提示。
 - **全量快捷键自定义 & Windows 系统集成**：支持自定义全局系统热键与 50+ 软件内快捷键（分作用域自动防冲突、搜索与一键重置），支持直接在设置页解除 Windows 对 `PrintScreen` 键的强占，并可选注册为系统 `ms-screenclip` 默认截图应用。
 - **2.0 后台低内存与零轮询架构**：全配置与 UI 状态常驻内存缓存消除常态磁盘探测、`RapidOCR-json` 闲置 60 秒自动退出释放数百 MB ONNX 内存、全进程无任何周期性后台轮询，截图/设置关闭后按需整理堆与工作集（设置页支持查看实时内存与一键释放）。
 
@@ -82,6 +83,7 @@
 | `Ctrl+1` | 唤起智能吸附截图（可在全局热键栏自定义） | `GlobalHotkey/Capture` |
 | `PrtSc` (`PrintScreen`) | 快速唤起智能吸附截图（可在设置中独立开关并解除系统强占） | `GlobalHotkey/PrintScreenEnabled` |
 | `Ctrl+2` | 将剪贴板内容贴在屏幕（图像 / 颜色 / 文件 / 文本） | `GlobalHotkey/Pin` |
+| `Ctrl+3` | 打开局域网跨电脑快传浮窗（发送剪贴板图片/文字或手打文字） | `GlobalHotkey/LanSend` |
 
 ### 2. 截图通用与效率动作
 | 默认按键 | 功能说明 | 内部标识 |
@@ -90,7 +92,7 @@
 | `双击左键` / `Enter` | 悬停或锁定态完成截图并复制到剪贴板 | `TYPE_ACCEPT` / `copyOnDoubleClick` |
 | `Ctrl+C` / `Ctrl+S` | 复制当前选区截图到剪贴板 / 保存到本地文件 | `TYPE_COPY` / `TYPE_SAVE` |
 | `Ctrl+T` / `Ctrl+O` | 将当前选区贴图到桌面 / 选择外部应用打开截图 | `TYPE_PIN` / `TYPE_OPEN_APP` |
-| `Shift+C` / `L` / `G` / `B` | 本地离线 OCR / 滚动长截图 / 区域录屏 GIF / 截图美化导出 | `TYPE_OCR` / `TYPE_LONG_CAPTURE` / `TYPE_RECORD_SCREEN` / `TYPE_BEAUTIFY` |
+| `Shift+C` / `L` / `G` / `B` / `Shift+S` | 本地离线 OCR / 滚动长截图 / 区域录屏 GIF / 截图美化导出 / 局域网发送到其他电脑 | `TYPE_OCR` / `TYPE_LONG_CAPTURE` / `TYPE_RECORD_SCREEN` / `TYPE_BEAUTIFY` / `TYPE_LAN_SEND` |
 | `F` / `Ctrl+A` / `` ` `` | 任意位置自适应贴合内容 / 选区扩大至全屏 / 显示或隐藏鼠标光标 | `TYPE_AUTO_FIT` / `TYPE_SELECT_ALL` / `TYPE_TOGGLE_CURSOR` |
 | `Ctrl+Backspace` / `Ctrl+Q` / `Esc` | 取消当前选区退回悬停 / 退出截图界面 / 退出编辑框或关闭截图 | `TYPE_CANCEL` / `TYPE_EXIT` |
 
@@ -166,6 +168,7 @@ AuraPin/
 
 | 版本 | 发布日期 | 核心变更摘要 | 安装包产物 |
 | --- | --- | --- | --- |
+| **v3.0.0** | 2026-12-31 | **局域网跨电脑加密传图与传字**：新增零配置局域网发现与 TCP 直连（`Ctrl+3` / `Shift+S` / 贴图右键 / OCR 弹窗 / 托盘全入口），支持陌生设备首次确认与信任绑定、Win32 CNG AES-256-GCM 认证加密、接收直接写入剪贴板、设置页独立「06 跨电脑互传」栏与第 11 组单测 | `release/AuraPin-Setup-3.0.0.exe` |
 | **v2.1.4** | 2026-12-31 | **安装包路径保护、安全卸载与快捷键生效提醒**：强制自动建立独立 `\AuraPin` 文件夹并实时预览落盘路径；精确写入安装体积（约 63 MB）并改用白名单精准卸载杜绝误删；移除安装器冗余「本地离线版」后缀；设置页修改全局热键未生效时醒目高亮「应用热键」按钮 | `release/AuraPin-Setup-2.1.4.exe` |
 | **v2.1.3** | 2026-12-27 | **防频闪块级吸附与浅色放大镜**：收紧 UIA 为块级容器白名单（过滤 `29px` 单行列表项），默认悬停停用自动正文视觉射线彻底消除频闪；放大镜信息区改版为通透浅色液态玻璃 | `release/AuraPin-Setup-2.1.3.exe` |
 | **v2.1.2** | 2026-12-27 | **UI 修复与吸附再升级**：彻底修复 Windows 深色模式下下拉选项黑底黑字问题；新增 2K/4K 浅灰细边卡片视觉吸附、顶栏/侧栏分块视口与光标 `ElementFromPoint` 深层控件穿透 | `release/AuraPin-Setup-2.1.2.exe` |
@@ -206,7 +209,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\run-tests.ps1
 powershell -ExecutionPolicy Bypass -File .\scripts\build-installer.ps1 -Reconfigure
 
 # 3. 升级版本号并发版（自动更新 VERSION、跑单测、重打包、汇总 SHA256SUMS.txt，可选提交与打 Tag）
-powershell -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Version 2.1.4 -Commit -Tag
+powershell -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Version 3.0.0 -Commit -Tag
 
 # 4. 调试或重看首次启动引导向导
 .\dist\AuraPin.exe --welcome

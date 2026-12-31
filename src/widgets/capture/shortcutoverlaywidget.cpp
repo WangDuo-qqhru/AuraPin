@@ -30,16 +30,18 @@ ShortcutOverlayWidget::ShortcutOverlayWidget(QWidget* parent)
                  lbl(QStringLiteral("TYPE_RECORD_SCREEN"))),
           QStringLiteral("滚动长截图 / 区域录屏 GIF") },
         { lbl(QStringLiteral("TYPE_BEAUTIFY")), QStringLiteral("美化导出（圆角/阴影/渐变）") },
+        { lbl(QStringLiteral("TYPE_LAN_SEND")), QStringLiteral("局域网发送到其他电脑") },
         { lbl(QStringLiteral("TYPE_AUTO_FIT")), QStringLiteral("任意位置自适应贴合内容") },
         { QStringLiteral("Alt"), QStringLiteral("视觉边缘吸附") },
         { lbl(QStringLiteral("TYPE_TOGGLE_CURSOR")), QStringLiteral("显示或隐藏光标") },
         { lbl(QStringLiteral("TYPE_PIN")), QStringLiteral("贴图到屏幕") },
         { lbl(QStringLiteral("TYPE_CLEAR_ANNOTATIONS")), QStringLiteral("清除所有标注") },
+        { QStringLiteral("Esc"), QStringLiteral("取消本次截图") },
     };
 
     m_helpKeyLabel = lbl(QStringLiteral("TYPE_TOGGLE_SHORTCUT_HELP"));
 
-    setFixedSize(288, 312);
+    setFixedSize(288, 364);
     repositionInParent();
 }
 

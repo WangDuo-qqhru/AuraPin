@@ -4,6 +4,7 @@
 #include "clipboardpinmanager.h"
 #include "utils/liquidglasstheme.h"
 #ifndef AURAPIN_PIN_TEST_ONLY
+#include "core/flameshotdaemon.h"
 #include "utils/confighandler.h"
 #endif
 
@@ -269,6 +270,9 @@ void TextPinWidget::showContextMenu(const QPoint& pos)
     QMenu menu(this);
     menu.setStyleSheet(LiquidGlass::menuStyleSheet(LiquidGlass::currentPalette()));
     QAction* copyAllAct = menu.addAction(QStringLiteral("复制全部文本"));
+#ifndef AURAPIN_PIN_TEST_ONLY
+    QAction* lanSendAct = menu.addAction(QStringLiteral("发送到局域网设备..."));
+#endif
     QAction* editableAct = menu.addAction(QStringLiteral("允许编辑"));
     editableAct->setCheckable(true);
     editableAct->setChecked(!m_editor->isReadOnly());
@@ -293,6 +297,10 @@ void TextPinWidget::showContextMenu(const QPoint& pos)
     QAction* chosen = menu.exec(mapToGlobal(pos));
     if (chosen == copyAllAct) {
         QApplication::clipboard()->setText(m_editor->toPlainText());
+#ifndef AURAPIN_PIN_TEST_ONLY
+    } else if (chosen == lanSendAct) {
+        FlameshotDaemon::sendTextToLan(m_editor->toPlainText());
+#endif
     } else if (chosen == editableAct) {
         m_editor->setReadOnly(!editableAct->isChecked());
     } else if (chosen == wrapAct) {

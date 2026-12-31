@@ -346,6 +346,42 @@ $memArgs = @(
 & cl.exe @memArgs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+# 11. TestLanTransfer
+Write-Host '==> Building test_lan_transfer.exe...'
+& "$QtPrefix\bin\moc.exe" (Join-Path $RepoRoot 'tests\test_lan_transfer.cpp') -o (Join-Path $TestBuildDir 'test_lan_transfer.moc')
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+& "$QtPrefix\bin\moc.exe" (Join-Path $RepoRoot 'src\lanshare\lanshareservice.h') -o (Join-Path $TestBuildDir 'moc_lanshareservice.cpp')
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+$lanExe = Join-Path $TestBuildDir 'test_lan_transfer.exe'
+$lanArgs = @(
+    '/nologo', '/EHsc', '/std:c++20', '/Zc:__cplusplus', '/permissive-', '/O2', '/MD', '/utf-8',
+    '/DQT_WIDGETS_LIB', '/DQT_NETWORK_LIB',
+    "/I$RepoRoot\src",
+    "/I$TestBuildDir",
+    "/I$QtPrefix\include",
+    "/I$QtPrefix\include\QtCore",
+    "/I$QtPrefix\include\QtGui",
+    "/I$QtPrefix\include\QtWidgets",
+    "/I$QtPrefix\include\QtNetwork",
+    "/I$QtPrefix\include\QtTest",
+    (Join-Path $RepoRoot 'tests\test_lan_transfer.cpp'),
+    (Join-Path $RepoRoot 'src\lanshare\lancrypto.cpp'),
+    (Join-Path $RepoRoot 'src\lanshare\lanprotocol.cpp'),
+    (Join-Path $RepoRoot 'src\lanshare\lanshareconfig.cpp'),
+    (Join-Path $RepoRoot 'src\lanshare\lanshareservice.cpp'),
+    (Join-Path $RepoRoot 'src\utils\liquidglasstheme.cpp'),
+    (Join-Path $TestBuildDir 'moc_lanshareservice.cpp'),
+    "/Fe:$lanExe",
+    "/Fo:$TestBuildDir\\",
+    '/link',
+    "/LIBPATH:$QtPrefix\lib",
+    'Qt6Core.lib', 'Qt6Gui.lib', 'Qt6Widgets.lib', 'Qt6Network.lib', 'Qt6Test.lib',
+    'bcrypt.lib', 'user32.lib', 'dwmapi.lib'
+)
+& cl.exe @lanArgs
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 Run-QTestSuite 'test_smart_region_detector' $smartExe
 Run-QTestSuite 'test_clipboard_pin' $pinExe
 Run-QTestSuite 'test_ocr_formatter' $ocrExe
@@ -356,4 +392,5 @@ Run-QTestSuite 'test_global_hotkey' $hkExe
 Run-QTestSuite 'test_shortcut_matcher' $smExe
 Run-QTestSuite 'test_beautify_renderer' $bfExe
 Run-QTestSuite 'test_memory_and_cache' $memExe
+Run-QTestSuite 'test_lan_transfer' $lanExe
 Write-Host '==> All test suites passed!'

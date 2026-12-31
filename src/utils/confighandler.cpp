@@ -410,6 +410,7 @@ static QMap<QString, QSharedPointer<KeySequence>> recognizedShortcuts = {
     SHORTCUT("TYPE_LONG_CAPTURE"        ,   "L"                     ),
     SHORTCUT("TYPE_RECORD_SCREEN"       ,   "G"                     ),
     SHORTCUT("TYPE_BEAUTIFY"            ,   "B"                     ),
+    SHORTCUT("TYPE_LAN_SEND"            ,   "Shift+S"               ),
     SHORTCUT("TYPE_AUTO_FIT"            ,   "F"                     ),
     SHORTCUT("TYPE_CLEAR_ANNOTATIONS"   ,   "Ctrl+Shift+Z"          ),
     SHORTCUT("TYPE_TOGGLE_CURSOR"       ,   "`"                     ),
