@@ -127,7 +127,7 @@ void drawWelcomeBitmap(const QString& svgPath, const QString& outPath)
         subFont.setWeight(QFont::DemiBold);
         p.setFont(subFont);
         p.setPen(QColor(165, 243, 252));
-        p.drawText(QRectF(24, 282, W - 48, 28), Qt::AlignCenter, QStringLiteral("极光贴图 · 本地离线工作台"));
+        p.drawText(QRectF(24, 282, W - 48, 28), Qt::AlignCenter, QStringLiteral("极光贴图 · 桌面截图工作台"));
     }
 
     // 6. 底部半透明玻璃特性清单卡片
@@ -147,9 +147,9 @@ void drawWelcomeBitmap(const QString& svgPath, const QString& outPath)
         const QStringList items = {
             QStringLiteral("智能吸附窗口与控件截图"),
             QStringLiteral("剪贴板多类型悬浮贴图"),
-            QStringLiteral("本地离线 RapidOCR 识别"),
+            QStringLiteral("RapidOCR 离线文字识别"),
             QStringLiteral("滚动长截图与录屏 GIF"),
-            QStringLiteral("100% 本地离线 · 零广告打扰")
+            QStringLiteral("轻量纯净 · 零广告打扰")
         };
 
         QFont itemFont(QStringLiteral("Microsoft YaHei UI"));

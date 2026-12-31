@@ -131,6 +131,9 @@ private:
 
     QKeySequenceEdit* m_captureHotkeyEdit{ nullptr };
     QKeySequenceEdit* m_pinHotkeyEdit{ nullptr };
+    QPushButton* m_applyHotkeyBtn{ nullptr };
+    QString m_savedCaptureHotkey;
+    QString m_savedPinHotkey;
     QCheckBox* m_printScreenCheck{ nullptr };
     QCheckBox* m_disableWinSnippingCheck{ nullptr };
     QCheckBox* m_msScreenclipCheck{ nullptr };
@@ -142,6 +145,7 @@ private:
     QLabel* m_navFooterLabel{ nullptr };
 
     void applyCustomHotkeys();
+    void updateGlobalHotkeyDirtyState(bool updateStatusLabel = true);
     void onAppShortcutEdited(const QString& actionKey,
                              const QString& actionLabel,
                              QKeySequenceEdit* edit);

@@ -26,7 +26,7 @@ OutFile "..\..\release\AuraPin-Setup-${APP_VERSION}.exe"
 InstallDir "$LOCALAPPDATA\Programs\AuraPin"
 InstallDirRegKey HKCU "${UNINSTALL_REG_KEY}" "InstallLocation"
 RequestExecutionLevel user
-BrandingText "${APP_DISPLAY} · 本地离线版"
+BrandingText "${APP_DISPLAY}"
 ShowInstDetails hide
 ShowUninstDetails hide
 SetCompressor /SOLID lzma
@@ -51,7 +51,7 @@ SetCompressorDictSize 32
 
 ; 欢迎页与完成页定制文案
 !define MUI_WELCOMEPAGE_TITLE "欢迎安装 ${APP_DISPLAY}"
-!define MUI_WELCOMEPAGE_TEXT "${APP_DISPLAY} 是一款轻量、零广告、完全本地离线运行的屏幕捕捉与桌面贴图工具。$\r$\n$\r$\n核心能力：$\r$\n  •  窗口/控件智能吸附截图与像素放大镜$\r$\n  •  剪贴板图像、颜色、文本与文件悬浮贴图$\r$\n  •  内置离线 RapidOCR 文字识别与长截图、录屏 GIF$\r$\n$\r$\n点击 [下一步] 选择安装位置并完成快捷选项配置。"
+!define MUI_WELCOMEPAGE_TEXT "${APP_DISPLAY} 是一款轻量、零广告的屏幕捕捉与桌面贴图工具。$\r$\n$\r$\n核心能力：$\r$\n  •  窗口/控件智能吸附截图与像素放大镜$\r$\n  •  剪贴板图像、颜色、文本与文件悬浮贴图$\r$\n  •  内置 RapidOCR 文字识别与长截图、录屏 GIF$\r$\n$\r$\n点击 [下一步] 选择安装位置并完成快捷选项配置。"
 
 !define MUI_FINISHPAGE_TITLE "${APP_DISPLAY} 安装完成"
 !define MUI_FINISHPAGE_TEXT "${APP_DISPLAY} 已成功安装到您的计算机。$\r$\n$\r$\n首次启动将自动展示 4 步通透液态玻璃新手引导，帮助您快速体验智能吸附截图、多类型贴图、本地 OCR 与原生高清录屏；您也可随时通过系统托盘或全局快捷键（默认 Ctrl+1 截图 / Ctrl+2 贴图）唤起使用。"
@@ -82,6 +82,7 @@ VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "LegalCopyright" "Copyright (C) 2026 $
 Var DialogOptions
 Var HDirEdit
 Var HBrowseBtn
+Var HFinalDirLabel
 Var HSpaceLabel
 Var HChkDesktop
 Var HChkStartMenu
@@ -91,15 +92,139 @@ Var OptDesktop
 Var OptStartMenu
 Var OptAutostart
 
+; 规范化安装路径：统一反斜杠、去除末尾斜杠，并确保末尾固定为独立的 \AuraPin 文件夹（避免重复套娃）
+Function NormalizeInstallDir
+  Exch $R0
+  Push $R1
+  Push $R2
+  Push $R3
+  Push $R4
+  Push $R5
+
+  ; 1. 去除首尾空白
+  _NormTrimL:
+    StrCpy $R1 $R0 1
+    ${If} $R1 == " "
+    ${OrIf} $R1 == "$\t"
+      StrCpy $R0 $R0 "" 1
+      Goto _NormTrimL
+    ${EndIf}
+  _NormTrimR:
+    StrLen $R1 $R0
+    ${If} $R1 > 0
+      IntOp $R2 $R1 - 1
+      StrCpy $R3 $R0 1 $R2
+      ${If} $R3 == " "
+      ${OrIf} $R3 == "$\t"
+        StrCpy $R0 $R0 $R2
+        Goto _NormTrimR
+      ${EndIf}
+    ${EndIf}
+
+  ${If} $R0 == ""
+    Goto _NormDone
+  ${EndIf}
+
+  ; 2. 统一将 '/' 替换为 '\'
+  StrLen $R1 $R0
+  StrCpy $R2 0
+  StrCpy $R3 ""
+  ${DoWhile} $R2 < $R1
+    StrCpy $R4 $R0 1 $R2
+    ${If} $R4 == "/"
+      StrCpy $R3 "$R3\"
+    ${Else}
+      StrCpy $R3 "$R3$R4"
+    ${EndIf}
+    IntOp $R2 $R2 + 1
+  ${Loop}
+  StrCpy $R0 $R3
+
+  ; 3. 循环去除末尾所有 '\'
+  _NormStripSlash:
+    StrLen $R1 $R0
+    ${If} $R1 > 0
+      IntOp $R2 $R1 - 1
+      StrCpy $R3 $R0 1 $R2
+      ${If} $R3 == "\"
+        StrCpy $R0 $R0 $R2
+        Goto _NormStripSlash
+      ${EndIf}
+    ${EndIf}
+
+  ${If} $R0 == ""
+    Goto _NormDone
+  ${EndIf}
+
+  ; 4. 若为纯盘符（如 "D:"），直接补全为 "D:\AuraPin"
+  StrLen $R1 $R0
+  ${If} $R1 == 2
+    StrCpy $R2 $R0 1 1
+    ${If} $R2 == ":"
+      StrCpy $R0 "$R0\AuraPin"
+      Goto _NormDone
+    ${EndIf}
+  ${EndIf}
+
+  ; 5. 提取最后一级目录名，若不为 "AuraPin"（不区分大小写）则追加 "\AuraPin"
+  StrCpy $R2 $R1
+  StrCpy $R5 -1
+  ${DoWhile} $R2 > 0
+    IntOp $R2 $R2 - 1
+    StrCpy $R3 $R0 1 $R2
+    ${If} $R3 == "\"
+      StrCpy $R5 $R2
+      ${Break}
+    ${EndIf}
+  ${Loop}
+
+  ${If} $R5 >= 0
+    IntOp $R2 $R5 + 1
+    StrCpy $R4 $R0 "" $R2
+  ${Else}
+    StrCpy $R4 $R0
+  ${EndIf}
+
+  StrCmp $R4 "AuraPin" _NormDone 0
+  StrCpy $R0 "$R0\AuraPin"
+
+  _NormDone:
+  Pop $R5
+  Pop $R4
+  Pop $R3
+  Pop $R2
+  Pop $R1
+  Exch $R0
+FunctionEnd
+
 Function .onInit
-  IfSilent 0 +4
+  ${If} ${Silent}
     StrCpy $OptDesktop 0
     StrCpy $OptStartMenu 0
     StrCpy $OptAutostart 0
-    Goto +4
-  StrCpy $OptDesktop 1
-  StrCpy $OptStartMenu 1
-  StrCpy $OptAutostart 0
+  ${Else}
+    StrCpy $OptDesktop 1
+    StrCpy $OptStartMenu 1
+    StrCpy $OptAutostart 0
+  ${EndIf}
+
+  ; 规范化初始安装目录（同时覆盖旧版异常注册表路径与静默 /D= 参数）
+  Push "$INSTDIR"
+  Call NormalizeInstallDir
+  Pop $0
+  ${If} $0 == ""
+    StrCpy $INSTDIR "$LOCALAPPDATA\Programs\AuraPin"
+  ${Else}
+    StrCpy $INSTDIR "$0"
+  ${EndIf}
+
+  ${IfNot} ${Silent}
+    ${GetRoot} "$INSTDIR" $1
+    ${If} $1 == ""
+    ${OrIfNot} ${FileExists} "$1\*.*"
+      StrCpy $INSTDIR "$LOCALAPPDATA\Programs\AuraPin"
+    ${EndIf}
+  ${EndIf}
 
   ; 若目标进程已在运行，静默结束旧进程防止覆盖失败
   nsExec::ExecToStack 'taskkill /F /IM AuraPin.exe'
@@ -110,7 +235,7 @@ Function .onInit
   Pop $1
 FunctionEnd
 
-Section "核心程序与本地离线引擎" SecCore
+Section "核心程序" SecCore
   SectionIn RO
   SetOutPath "$INSTDIR"
 
@@ -129,7 +254,7 @@ Section "核心程序与本地离线引擎" SecCore
   WriteRegDWORD HKCU "${UNINSTALL_REG_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTALL_REG_KEY}" "NoRepair" 1
 
-  ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
+  SectionGetSize ${SecCore} $0
   WriteRegDWORD HKCU "${UNINSTALL_REG_KEY}" "EstimatedSize" $0
 
   WriteRegStr HKCU "${APP_PATHS_REG_KEY}" "" "$INSTDIR\${APP_EXE}"
@@ -152,16 +277,25 @@ Section "核心程序与本地离线引擎" SecCore
   DoneShortcuts:
 SectionEnd
 
-; 根据目录路径实时刷新所需空间与目标盘可用空间（置于 SecCore 之后以引用 ${SecCore}）
+; 根据目录路径实时刷新实际安装目录预览、所需空间与目标盘可用空间（置于 SecCore 之后以引用 ${SecCore}）
 Function UpdateSpaceLabel
   ${NSD_GetText} $HDirEdit $0
+  Push "$0"
+  Call NormalizeInstallDir
+  Pop $6
+  ${If} $6 != ""
+    ${NSD_SetText} $HFinalDirLabel "实际安装目录：$6"
+  ${Else}
+    ${NSD_SetText} $HFinalDirLabel "实际安装目录：请输入或选择有效路径"
+  ${EndIf}
+
   SectionGetSize ${SecCore} $R0
   IntOp $R1 $R0 / 1024
   ${If} $R1 < 1
     StrCpy $R1 "1"
   ${EndIf}
 
-  ${GetRoot} "$0" $1
+  ${GetRoot} "$6" $1
   StrCpy $2 ""
   ${If} $1 != ""
     ${DriveSpace} "$1\" "/D=F /S=M" $2
@@ -189,11 +323,20 @@ FunctionEnd
 
 Function OnBrowseDir
   ${NSD_GetText} $HDirEdit $0
-  nsDialogs::SelectFolderDialog "选择 ${APP_DISPLAY} 安装目录" "$0"
+  ${IfNot} ${FileExists} "$0\*.*"
+    ${GetParent} "$0" $2
+    ${If} ${FileExists} "$2\*.*"
+      StrCpy $0 "$2"
+    ${EndIf}
+  ${EndIf}
+  nsDialogs::SelectFolderDialog "选择 ${APP_DISPLAY} 安装目录或目标盘符" "$0"
   Pop $1
   ${If} $1 != "error"
   ${AndIf} $1 != ""
-    ${NSD_SetText} $HDirEdit "$1"
+    Push "$1"
+    Call NormalizeInstallDir
+    Pop $2
+    ${NSD_SetText} $HDirEdit "$2"
     Call UpdateSpaceLabel
   ${EndIf}
 FunctionEnd
@@ -212,28 +355,31 @@ Function OptionsPageCreate
   SendMessage $0 ${WM_SETTEXT} 0 "STR:立即安装(&I)"
 
   ; 分区 1：安装目录设置
-  ${NSD_CreateGroupBox} 0u 2u 100% 62u "安装位置"
+  ${NSD_CreateGroupBox} 0u 2u 100% 70u "安装位置"
   Pop $0
 
-  ${NSD_CreateLabel} 10u 16u 278u 12u "将把 ${APP_DISPLAY} 及本地离线引擎安装到以下目录："
+  ${NSD_CreateLabel} 10u 13u 278u 11u "选择目标盘符或目录，安装时将自动创建独立的 AuraPin 文件夹："
   Pop $0
 
-  ${NSD_CreateText} 10u 31u 218u 14u "$INSTDIR"
+  ${NSD_CreateText} 10u 26u 218u 14u "$INSTDIR"
   Pop $HDirEdit
   ${NSD_OnChange} $HDirEdit OnDirTextChange
 
-  ${NSD_CreateButton} 234u 30u 54u 16u "浏览(&B)..."
+  ${NSD_CreateButton} 234u 25u 54u 16u "浏览(&B)..."
   Pop $HBrowseBtn
   ${NSD_OnClick} $HBrowseBtn OnBrowseDir
 
-  ${NSD_CreateLabel} 10u 49u 278u 11u ""
+  ${NSD_CreateLabel} 10u 44u 278u 11u ""
+  Pop $HFinalDirLabel
+
+  ${NSD_CreateLabel} 10u 57u 278u 10u ""
   Pop $HSpaceLabel
 
   ; 分区 2：快捷方式与启动选项（全宽显示，无截断）
-  ${NSD_CreateGroupBox} 0u 72u 100% 64u "快捷方式与启动"
+  ${NSD_CreateGroupBox} 0u 75u 100% 63u "快捷方式与启动"
   Pop $0
 
-  ${NSD_CreateCheckbox} 12u 87u 276u 13u "创建桌面快捷方式"
+  ${NSD_CreateCheckbox} 12u 88u 276u 13u "创建桌面快捷方式"
   Pop $HChkDesktop
   ${If} $OptDesktop == 1
     ${NSD_Check} $HChkDesktop
@@ -245,7 +391,7 @@ Function OptionsPageCreate
     ${NSD_Check} $HChkStartMenu
   ${EndIf}
 
-  ${NSD_CreateCheckbox} 12u 119u 276u 13u "开机自动启动（登录后在后台就绪截图与贴图热键）"
+  ${NSD_CreateCheckbox} 12u 118u 276u 13u "开机自动启动（登录后在后台就绪截图与贴图热键）"
   Pop $HChkAutostart
   ${If} $OptAutostart == 1
     ${NSD_Check} $HChkAutostart
@@ -257,33 +403,23 @@ FunctionEnd
 
 Function OptionsPageLeave
   ${NSD_GetText} $HDirEdit $0
-
-  ; 去除首尾空白
-  StrCpy $1 ""
-  LoopTrimLeft:
-    StrCpy $2 $0 1
-    ${If} $2 == " "
-    ${OrIf} $2 == "$\t"
-      StrCpy $0 $0 "" 1
-      Goto LoopTrimLeft
-    ${EndIf}
-  LoopTrimRight:
-    StrLen $2 $0
-    ${If} $2 > 0
-      IntOp $3 $2 - 1
-      StrCpy $4 $0 1 $3
-      ${If} $4 == " "
-      ${OrIf} $4 == "$\t"
-        StrCpy $0 $0 $3
-        Goto LoopTrimRight
-      ${EndIf}
-    ${EndIf}
+  Push "$0"
+  Call NormalizeInstallDir
+  Pop $0
 
   ${If} $0 == ""
-    MessageBox MB_ICONEXCLAMATION|MB_OK "安装目录不能为空，请选择有效的安装文件夹。"
+    MessageBox MB_ICONEXCLAMATION|MB_OK "安装目录不能为空，请选择有效的安装盘符或文件夹。"
     Abort
   ${EndIf}
 
+  ${GetRoot} "$0" $1
+  ${If} $1 == ""
+  ${OrIfNot} ${FileExists} "$1\*.*"
+    MessageBox MB_ICONEXCLAMATION|MB_OK "请选择有效的本地磁盘路径（例如 D:\AuraPin），安装程序会自动建立独立的 AuraPin 文件夹。"
+    Abort
+  ${EndIf}
+
+  ${NSD_SetText} $HDirEdit "$0"
   StrCpy $INSTDIR "$0"
 
   ${NSD_GetState} $HChkDesktop $OptDesktop
@@ -310,5 +446,12 @@ Section "Uninstall"
   DeleteRegKey HKCU "${APP_PATHS_REG_KEY}"
   DeleteRegKey HKCU "${UNINSTALL_REG_KEY}"
 
-  RMDir /r "$INSTDIR"
+  !ifdef UNINSTALL_MANIFEST
+    !include "${UNINSTALL_MANIFEST}"
+  !else
+    !error "UNINSTALL_MANIFEST must be provided by build-installer.ps1"
+  !endif
+
+  Delete "$INSTDIR\Uninstall.exe"
+  RMDir "$INSTDIR"
 SectionEnd

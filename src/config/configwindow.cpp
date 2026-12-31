@@ -46,6 +46,7 @@
 #include <QSlider>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include <QStyle>
 #include <QSysInfo>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -1092,6 +1093,23 @@ QWidget* ConfigWindow::buildAboutPage()
     makeGlobalKeyRow(QStringLiteral("全局截图快捷键"), &m_captureHotkeyEdit);
     makeGlobalKeyRow(QStringLiteral("剪贴板贴图快捷键"), &m_pinHotkeyEdit);
 
+    connect(m_captureHotkeyEdit,
+            &QKeySequenceEdit::keySequenceChanged,
+            this,
+            [this]() {
+                if (!m_loading) {
+                    updateGlobalHotkeyDirtyState(true);
+                }
+            });
+    connect(m_pinHotkeyEdit,
+            &QKeySequenceEdit::keySequenceChanged,
+            this,
+            [this]() {
+                if (!m_loading) {
+                    updateGlobalHotkeyDirtyState(true);
+                }
+            });
+
     hLay->addWidget(makeSwitchRow(
       QStringLiteral("启用 PrintScreen 键快速截图"),
       QStringLiteral("开启后按下键盘 PrtSc / PrintScreen 键可直接唤醒区域截图"),
@@ -1103,11 +1121,12 @@ QWidget* ConfigWindow::buildAboutPage()
     });
 
     auto* hkBtnRow = new QHBoxLayout();
-    auto* applyHkBtn = new QPushButton(QStringLiteral("应用热键"), hotkeyCard);
-    applyHkBtn->setProperty("actionPill", true);
-    applyHkBtn->setFixedHeight(32);
-    applyHkBtn->setCursor(Qt::PointingHandCursor);
-    connect(applyHkBtn, &QPushButton::clicked, this, &ConfigWindow::applyCustomHotkeys);
+    m_applyHotkeyBtn = new QPushButton(QStringLiteral("应用热键"), hotkeyCard);
+    m_applyHotkeyBtn->setProperty("actionPill", true);
+    m_applyHotkeyBtn->setProperty("dirty", false);
+    m_applyHotkeyBtn->setFixedHeight(32);
+    m_applyHotkeyBtn->setCursor(Qt::PointingHandCursor);
+    connect(m_applyHotkeyBtn, &QPushButton::clicked, this, &ConfigWindow::applyCustomHotkeys);
 
     auto* resetHkBtn = new QPushButton(QStringLiteral("恢复默认 (Ctrl+1 / Ctrl+2)"), hotkeyCard);
     resetHkBtn->setProperty("chipBtn", true);
@@ -1123,7 +1142,7 @@ QWidget* ConfigWindow::buildAboutPage()
     m_hotkeyStatusLabel = new QLabel(QStringLiteral("● 全局热键就绪"), hotkeyCard);
     m_hotkeyStatusLabel->setProperty("rowDesc", true);
 
-    hkBtnRow->addWidget(applyHkBtn);
+    hkBtnRow->addWidget(m_applyHotkeyBtn);
     hkBtnRow->addWidget(resetHkBtn);
     hkBtnRow->addSpacing(8);
     hkBtnRow->addWidget(m_hotkeyStatusLabel, 1);
@@ -1554,16 +1573,20 @@ void ConfigWindow::loadAllValues()
     const QString capHk = GlobalShortcutFilter::loadCaptureHotkey();
     const QString pinHk = GlobalShortcutFilter::loadPinHotkey();
     const bool prtScr = GlobalShortcutFilter::loadPrintScreenEnabled();
+    const QKeySequence capSeq =
+      QKeySequence::fromString(capHk, QKeySequence::PortableText);
+    const QKeySequence pinSeq =
+      QKeySequence::fromString(pinHk, QKeySequence::PortableText);
+    m_savedCaptureHotkey = capSeq.toString(QKeySequence::PortableText);
+    m_savedPinHotkey = pinSeq.toString(QKeySequence::PortableText);
     if (m_captureHotkeyEdit) {
         m_captureHotkeyEdit->blockSignals(true);
-        m_captureHotkeyEdit->setKeySequence(
-          QKeySequence::fromString(capHk, QKeySequence::PortableText));
+        m_captureHotkeyEdit->setKeySequence(capSeq);
         m_captureHotkeyEdit->blockSignals(false);
     }
     if (m_pinHotkeyEdit) {
         m_pinHotkeyEdit->blockSignals(true);
-        m_pinHotkeyEdit->setKeySequence(
-          QKeySequence::fromString(pinHk, QKeySequence::PortableText));
+        m_pinHotkeyEdit->setKeySequence(pinSeq);
         m_pinHotkeyEdit->blockSignals(false);
     }
     if (m_printScreenCheck) {
@@ -1577,6 +1600,7 @@ void ConfigWindow::loadAllValues()
         m_msScreenclipCheck->setChecked(
           WinIntegration::isMsScreenclipRegistered());
     }
+    updateGlobalHotkeyDirtyState(false);
 #endif
 
     for (const auto& grp : m_shortcutGroups) {
@@ -1804,6 +1828,59 @@ void ConfigWindow::resetAllShortcuts()
     }
 }
 
+void ConfigWindow::updateGlobalHotkeyDirtyState(bool updateStatusLabel)
+{
+    const QString curCap =
+      m_captureHotkeyEdit
+        ? m_captureHotkeyEdit->keySequence().toString(QKeySequence::PortableText)
+        : m_savedCaptureHotkey;
+    const QString curPin =
+      m_pinHotkeyEdit
+        ? m_pinHotkeyEdit->keySequence().toString(QKeySequence::PortableText)
+        : m_savedPinHotkey;
+
+    const bool capDirty = (curCap != m_savedCaptureHotkey);
+    const bool pinDirty = (curPin != m_savedPinHotkey);
+    const bool anyDirty = capDirty || pinDirty;
+
+    auto repolish = [](QWidget* w) {
+        if (w && w->style()) {
+            w->style()->unpolish(w);
+            w->style()->polish(w);
+            w->update();
+        }
+    };
+
+    if (m_captureHotkeyEdit) {
+        m_captureHotkeyEdit->setProperty("dirty", capDirty);
+        repolish(m_captureHotkeyEdit);
+    }
+    if (m_pinHotkeyEdit) {
+        m_pinHotkeyEdit->setProperty("dirty", pinDirty);
+        repolish(m_pinHotkeyEdit);
+    }
+    if (m_applyHotkeyBtn) {
+        m_applyHotkeyBtn->setProperty("dirty", anyDirty);
+        m_applyHotkeyBtn->setText(
+          anyDirty ? QStringLiteral("● 应用热键（待生效）")
+                   : QStringLiteral("应用热键"));
+        repolish(m_applyHotkeyBtn);
+    }
+    if (updateStatusLabel && m_hotkeyStatusLabel) {
+        if (anyDirty) {
+            m_hotkeyStatusLabel->setStyleSheet(
+              QStringLiteral("color: #D96500; font-weight: 700;"));
+            m_hotkeyStatusLabel->setText(
+              QStringLiteral("● 热键已修改，请点击左侧「应用热键」生效"));
+        } else {
+            m_hotkeyStatusLabel->setStyleSheet(
+              QStringLiteral("color: #00A870; font-weight: 600;"));
+            m_hotkeyStatusLabel->setText(
+              QStringLiteral("● 热键与当前生效配置一致"));
+        }
+    }
+}
+
 void ConfigWindow::applyCustomHotkeys()
 {
 #ifdef Q_OS_WIN
@@ -1819,6 +1896,9 @@ void ConfigWindow::applyCustomHotkeys()
       m_printScreenCheck ? m_printScreenCheck->isChecked() : true;
 
     GlobalShortcutFilter::saveHotkeys(capStr, pinStr, prtScr);
+    m_savedCaptureHotkey = capStr;
+    m_savedPinHotkey = pinStr;
+    updateGlobalHotkeyDirtyState(false);
 
     if (FlameshotDaemon::instance()) {
         const auto res = FlameshotDaemon::instance()->reloadGlobalHotkeys();
@@ -1938,6 +2018,8 @@ void ConfigWindow::applyTheme()
         "border: 1px solid rgba(15, 45, 95, 36); border-radius: 8px; padding: 5px 10px; "
         "font-family: 'Microsoft YaHei UI'; font-size: 12.5px; }"
         "QLineEdit:focus, QSpinBox:focus, QComboBox:focus, QKeySequenceEdit:focus { border-color: %7; }"
+        "QKeySequenceEdit[dirty=\"true\"] { border: 1.5px solid #FF8A00; "
+        "background: rgba(255, 247, 232, 235); }"
         "QComboBox::drop-down { border: none; width: 22px; }"
         "QComboBox QAbstractItemView { background-color: #F8FBFF; color: %3; "
         "selection-background-color: %6; selection-color: %7; "
@@ -1953,6 +2035,14 @@ void ConfigWindow::applyTheme()
         "font-family: 'Microsoft YaHei UI'; font-size: 12.5px; }"
         "QPushButton[actionPill=\"true\"]:hover { background: %6; color: %7; "
         "border-color: %7; }"
+        "QPushButton[actionPill=\"true\"][dirty=\"true\"] { "
+        "background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #FF6B00, stop:1 #FF9500); "
+        "color: #FFFFFF; border: 1.5px solid #E55D00; font-weight: 700; }"
+        "QPushButton[actionPill=\"true\"][dirty=\"true\"]:hover { "
+        "background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #FF7F1A, stop:1 #FFA629); "
+        "color: #FFFFFF; border-color: #FF6B00; }"
+        "QPushButton[actionPill=\"true\"][dirty=\"true\"]:pressed { "
+        "background: #E55D00; color: #FFFFFF; }"
         "QPushButton[chipBtn=\"true\"] { background: %9; color: %3; "
         "border: 1px solid %8; border-radius: 5px; padding: 3px 9px; "
         "font-family: 'Microsoft YaHei UI'; font-size: 11.5px; }"
